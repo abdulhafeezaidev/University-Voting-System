@@ -1,0 +1,164 @@
+
+import bcrypt from "bcrypt";
+import { AppDataSource } from "../../../infra/database/data-source";
+import { User } from "../entities/User";
+
+const userRepository = AppDataSource.getRepository(User);
+
+export interface CreateStudentInput {
+  fullName: string;
+  rollNumber: string;
+  className: string;
+  section: string;
+  accessCode: string;
+}
+
+export interface UpdateStudentInput {
+  fullName?: string;
+  className?: string;
+  section?: string;
+  isActive?: boolean;
+  accessCode?: string;
+}
+
+export const getAllVoters = async () => {
+  return userRepository.find({
+    where: { role: "voter" },
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+      role: true,
+      rollNumber: true,
+      className: true,
+      section: true,
+      isActive: true,
+      createdAt: true
+    },
+    order: { createdAt: "DESC" }
+  });
+};
+
+export const updateVoterStatus = async (
+  voterId: string,
+  isActive: boolean
+) => {
+  const voter = await userRepository.findOne({
+    where: { id: voterId, role: "voter" }
+  });
+
+  if (!voter) {
+    throw new Error("Voter not found");
+  }
+
+  voter.isActive = isActive;
+  return userRepository.save(voter);
+};
+
+export const getAllStudents = async () => {
+  return userRepository.find({
+    where: { role: "voter" },
+    select: {
+      id: true,
+      fullName: true,
+      rollNumber: true,
+      className: true,
+      section: true,
+      isActive: true,
+      createdAt: true
+    },
+    order: {
+      className: "ASC",
+      section: "ASC",
+      rollNumber: "ASC"
+    }
+  });
+};
+
+export const createStudent = async (
+  data: CreateStudentInput
+) => {
+  const rollNumber = data.rollNumber.trim();
+
+  const existing = await userRepository.findOne({
+    where: { rollNumber }
+  });
+
+  if (existing) {
+    throw new Error("This roll number is already registered");
+  }
+
+  const passwordHash = await bcrypt.hash(data.accessCode, 12);
+
+  const student = userRepository.create({
+    fullName: data.fullName.trim(),
+    email: null,
+    passwordHash,
+    role: "voter",
+    rollNumber,
+    className: data.className.trim(),
+    section: data.section.trim(),
+    isActive: true
+  });
+
+  const saved = await userRepository.save(student);
+
+  return {
+    id: saved.id,
+    fullName: saved.fullName,
+    rollNumber: saved.rollNumber,
+    className: saved.className,
+    section: saved.section,
+    isActive: saved.isActive
+  };
+};
+
+export const updateStudent = async (
+  studentId: string,
+  data: UpdateStudentInput
+) => {
+  const student = await userRepository.findOne({
+    where: {
+      id: studentId,
+      role: "voter"
+    }
+  });
+
+  if (!student) {
+    throw new Error("Student not found");
+  }
+
+  if (data.fullName !== undefined) {
+    student.fullName = data.fullName.trim();
+  }
+
+  if (data.className !== undefined) {
+    student.className = data.className.trim();
+  }
+
+  if (data.section !== undefined) {
+    student.section = data.section.trim();
+  }
+
+  if (data.isActive !== undefined) {
+    student.isActive = data.isActive;
+  }
+
+  if (data.accessCode) {
+    student.passwordHash = await bcrypt.hash(
+      data.accessCode,
+      12
+    );
+  }
+
+  const saved = await userRepository.save(student);
+
+  return {
+    id: saved.id,
+    fullName: saved.fullName,
+    rollNumber: saved.rollNumber,
+    className: saved.className,
+    section: saved.section,
+    isActive: saved.isActive
+  };
+};

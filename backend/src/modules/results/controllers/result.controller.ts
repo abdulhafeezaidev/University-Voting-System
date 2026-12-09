@@ -1,0 +1,85 @@
+
+import { Request, Response } from "express";
+import {
+  getElectionResults,
+  getAllAdminResults
+} from "../services/result.service";
+
+export const getResults = async (req: Request, res: Response) => {
+  try {
+    const electionId = String(req.params.electionId);
+
+    const results = await getElectionResults(electionId, true);
+
+    return res.status(200).json({
+      success: true,
+      message: "Election results retrieved successfully",
+      data: results
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Unable to retrieve election results";
+
+    const statusCode =
+      message === "Election not found" ? 404 : 400;
+
+    return res.status(statusCode).json({
+      success: false,
+      message
+    });
+  }
+};
+
+export const getStudentResults = async (
+  req: Request,
+  res: Response
+) => {
+  try {
+    const electionId = String(req.params.electionId);
+
+    const results = await getElectionResults(electionId, false);
+
+    return res.status(200).json({
+      success: true,
+      message: "Published election results retrieved successfully",
+      data: results
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Unable to retrieve election results";
+
+    const statusCode =
+      message === "Election not found" ? 404 : 403;
+
+    return res.status(statusCode).json({
+      success: false,
+      message
+    });
+  }
+};
+
+export const getAllResults = async (
+  _req: Request,
+  res: Response
+) => {
+  try {
+    const results = await getAllAdminResults();
+
+    return res.status(200).json({
+      success: true,
+      message: "All election results retrieved successfully",
+      data: results
+    });
+  } catch (error) {
+    console.error("Get all results error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to retrieve election results"
+    });
+  }
+};
