@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 
 import {
@@ -13,7 +12,7 @@ import { authorizeRoles } from "../../../middlewares/role.middleware";
 
 const router = Router();
 
-// Admin announcement
+// Admin broadcast announcement
 router.post(
   "/broadcast",
   authenticate,
@@ -21,11 +20,11 @@ router.post(
   sendBroadcast
 );
 
-// Student notifications
+// Authenticated user notifications (voter or admin)
 router.get(
   "/",
   authenticate,
-  authorizeRoles("voter"),
+  authorizeRoles("voter", "admin"),
   getNotifications
 );
 
@@ -33,7 +32,7 @@ router.get(
 router.patch(
   "/read-all",
   authenticate,
-  authorizeRoles("voter"),
+  authorizeRoles("voter", "admin"),
   markAllRead
 );
 
@@ -41,7 +40,7 @@ router.patch(
 router.patch(
   "/:id/read",
   authenticate,
-  authorizeRoles("voter"),
+  authorizeRoles("voter", "admin"),
   markRead
 );
 

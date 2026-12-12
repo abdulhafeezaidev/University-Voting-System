@@ -1,18 +1,33 @@
+import { useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import {
+  CheckCircle2,
+  Lock,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Square,
+  Trash2,
+  Trophy,
+} from "lucide-react";
 
-import { useEffect, useState } from "react";
-import api from "../../services/api";
-
-interface Election {
-  id: string;
-  title: string;
-  description: string | null;
-  startDate: string;
-  endDate: string;
-  status: "draft" | "scheduled" | "active" | "completed";
-  targetClass: string | null;
-  targetSection: string | null;
-  createdAt?: string;
-}
+import { announceNotificationsChanged } from "../../components/layout/shell-events";
+import Alert from "../../components/ui/Alert";
+import Button from "../../components/ui/Button";
+import ConfirmDialog from "../../components/ui/ConfirmDialog";
+import EmptyState from "../../components/ui/EmptyState";
+import FormField from "../../components/ui/FormField";
+import Modal from "../../components/ui/Modal";
+import PageHeader from "../../components/ui/PageHeader";
+import Skeleton from "../../components/ui/Skeleton";
+import { useToast } from "../../components/ui/toast-context";
+import StatusBadge from "../../components/vms/StatusBadge";
+import { useAsync } from "../../hooks/useAsync";
+import api, { getErrorMessage } from "../../services/api";
+import type { Election } from "../../types/api";
+import { formatDateTime, formatNumber, toDateTimeLocal } from "../../utils/format";
 
 interface ElectionForm {
   title: string;
@@ -23,7 +38,22 @@ interface ElectionForm {
   targetSection: string;
 }
 
-const emptyForm: ElectionForm = {
+interface FormErrors {
+  title?: string;
+  description?: string;
+  startDate?: string;
+  endDate?: string;
+}
+
+type StatusFilter = "all" | "active" | "pending_audit" | "draft_scheduled" | "published";
+
+type PendingAction =
+  | { type: "activate"; election: Election }
+  | { type: "close"; election: Election }
+  | { type: "publish"; election: Election }
+  | { type: "delete"; election: Election };
+
+const EMPTY_FORM: ElectionForm = {
   title: "",
   description: "",
   startDate: "",
@@ -32,76 +62,130 @@ const emptyForm: ElectionForm = {
   targetSection: "",
 };
 
-const toLocalDateTime = (date: string) => {
-  const value = new Date(date);
-  const offset = value.getTimezoneOffset() * 60000;
+const FILTERS: { id: StatusFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "active", label: "Active" },
+  { id: "pending_audit", label: "Pending Audit" },
+  { id: "draft_scheduled", label: "Draft / Scheduled" },
+  { id: "published", label: "Published" },
+];
 
-  return new Date(value.getTime() - offset)
-    .toISOString()
-    .slice(0, 16);
-};
+function audienceLabel(election: Pick<Election, "targetClass" | "targetSection">): string {
+  const cls = election.targetClass?.trim();
+  const sec = election.targetSection?.trim();
+  if (!cls) return "All classes (Campus-wide)";
+  if (!sec) return `${cls} · All sections`;
+  return `${cls} · Section ${sec}`;
+}
+
+function validateForm(form: ElectionForm): FormErrors {
+  const errors: FormErrors = {};
+  const title = form.title.trim();
+  if (!title) errors.title = "Enter an election title.";
+  else if (title.length < 3) errors.title = "Title must be at least 3 characters.";
+  else if (title.length > 150) errors.title = "Title cannot exceed 150 characters.";
+
+  if (form.description.trim().length > 2000) {
+    errors.description = "Description cannot exceed 2,000 characters.";
+  }
+
+  if (!form.startDate) errors.startDate = "Select a start date and time.";
+  if (!form.endDate) errors.endDate = "Select an end date and time.";
+  else if (form.startDate && new Date(form.endDate) <= new Date(form.startDate)) {
+    errors.endDate = "End date must be after start date.";
+  }
+
+  return errors;
+}
 
 function ElectionManagement() {
-  const [elections, setElections] = useState<Election[]>([]);
-  const [form, setForm] = useState<ElectionForm>(emptyForm);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const { notify } = useToast();
 
-  const [loading, setLoading] = useState(true);
+  const { data, loading, error, reload } = useAsync(
+    async (signal) => {
+      const response = await api.get<{ data: Election[] }>("/elections", { signal });
+      return Array.isArray(response.data?.data) ? response.data.data : [];
+    },
+    [],
+    "Couldn't load elections."
+  );
+
+  const [filter, setFilter] = useState<StatusFilter>("all");
+  const [search, setSearch] = useState("");
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<Election | null>(null);
+  const [form, setForm] = useState<ElectionForm>(EMPTY_FORM);
+  const [formErrors, setFormErrors] = useState<FormErrors>({});
+  const [submitError, setSubmitError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
 
-  const fetchElections = async () => {
-    try {
-      setLoading(true);
-      setError("");
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
 
-      const response = await api.get("/elections");
-      setElections(response.data.data || []);
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message || "Unable to fetch elections."
+  const elections = useMemo(() => data ?? [], [data]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return elections.filter((election) => {
+      if (filter === "active" && election.status !== "active") return false;
+      if (
+        filter === "pending_audit" &&
+        !(election.status === "completed" && !election.resultsPublished)
+      ) {
+        return false;
+      }
+      if (
+        filter === "draft_scheduled" &&
+        election.status !== "draft" &&
+        election.status !== "scheduled"
+      ) {
+        return false;
+      }
+      if (filter === "published" && !(election.status === "completed" && election.resultsPublished)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        election.title.toLowerCase().includes(q) ||
+        (election.description ?? "").toLowerCase().includes(q) ||
+        (election.targetClass ?? "").toLowerCase().includes(q) ||
+        (election.targetSection ?? "").toLowerCase().includes(q)
       );
-    } finally {
-      setLoading(false);
-    }
+    });
+  }, [elections, filter, search]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm(EMPTY_FORM);
+    setFormErrors({});
+    setSubmitError("");
+    setFormOpen(true);
   };
 
-  useEffect(() => {
-    fetchElections();
-  }, []);
-
-  const handleChange = (
-    event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
-  ) => {
-    const { name, value } = event.target;
-
-    setForm((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
+  const openEdit = (election: Election) => {
+    setEditing(election);
+    setForm({
+      title: election.title,
+      description: election.description ?? "",
+      startDate: toDateTimeLocal(election.startDate),
+      endDate: toDateTimeLocal(election.endDate),
+      targetClass: election.targetClass ?? "",
+      targetSection: election.targetSection ?? "",
+    });
+    setFormErrors({});
+    setSubmitError("");
+    setFormOpen(true);
   };
 
-  const resetForm = () => {
-    setForm(emptyForm);
-    setEditingId(null);
-    setError("");
-  };
-
-  const handleSubmit = async (
-    event: React.FormEvent<HTMLFormElement>
-  ) => {
+  const handleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setSubmitError("");
+    const found = validateForm(form);
+    setFormErrors(found);
+    if (Object.keys(found).length > 0) return;
 
-    setError("");
-    setMessage("");
-
-    if (new Date(form.endDate) <= new Date(form.startDate)) {
-      setError("End date must be after start date.");
-      return;
-    }
-
-    const electionData = {
+    const payload = {
       title: form.title.trim(),
       description: form.description.trim() || null,
       startDate: new Date(form.startDate).toISOString(),
@@ -110,424 +194,524 @@ function ElectionManagement() {
       targetSection: form.targetSection.trim() || null,
     };
 
+    setSaving(true);
     try {
-      setSaving(true);
-
-      if (editingId) {
-        await api.patch(`/elections/${editingId}`, electionData);
-        setMessage("Election updated successfully.");
+      if (editing) {
+        await api.patch(`/elections/${editing.id}`, payload);
+        notify("success", "Election updated.");
       } else {
-        await api.post("/elections", electionData);
-        setMessage("Election created successfully.");
+        await api.post("/elections", payload);
+        notify("success", "Election created.");
       }
-
-      resetForm();
-      await fetchElections();
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message ||
-        err.response?.data?.errors?.[0]?.message ||
-        "Unable to save election."
-      );
+      setFormOpen(false);
+      reload();
+    } catch (err) {
+      setSubmitError(getErrorMessage(err, "Could not save election."));
     } finally {
       setSaving(false);
     }
   };
 
-  const handleEdit = (election: Election) => {
-    setEditingId(election.id);
-
-    setForm({
-      title: election.title,
-      description: election.description || "",
-      startDate: toLocalDateTime(election.startDate),
-      endDate: toLocalDateTime(election.endDate),
-      targetClass: election.targetClass || "",
-      targetSection: election.targetSection || "",
-    });
-
-    setError("");
-    setMessage("");
-
-    window.scrollTo({
-      top: 0,
-      behavior: "smooth",
-    });
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!window.confirm("Are you sure you want to delete this election?")) {
-      return;
-    }
-
+  const runPendingAction = async () => {
+    if (!pendingAction) return;
+    setActionBusy(true);
     try {
-      setError("");
-      setMessage("");
-
-      await api.delete(`/elections/${id}`);
-
-      if (editingId === id) {
-        resetForm();
+      const { type, election } = pendingAction;
+      if (type === "activate") {
+        await api.patch(`/elections/${election.id}/activate`);
+        notify("success", `"${election.title}" is now ACTIVE.`);
+      } else if (type === "close") {
+        await api.patch(`/elections/${election.id}/close`);
+        notify(
+          "success",
+          `"${election.title}" closed. Results remain sealed pending audit and publication.`
+        );
+      } else if (type === "publish") {
+        const res = await api.patch<{
+          data?: { notificationsSent?: number };
+        }>(`/elections/${election.id}/publish-results`);
+        const sent = res.data?.data?.notificationsSent;
+        notify(
+          "success",
+          sent !== undefined
+            ? `Results published for "${election.title}" (${formatNumber(sent)} voter notifications sent).`
+            : `Official results published for "${election.title}".`
+        );
+        announceNotificationsChanged();
+      } else if (type === "delete") {
+        await api.delete(`/elections/${election.id}`);
+        notify("success", `"${election.title}" deleted.`);
       }
-
-      setMessage("Election deleted successfully.");
-      await fetchElections();
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message || "Unable to delete election."
-      );
+      setPendingAction(null);
+      reload();
+    } catch (err) {
+      notify("error", getErrorMessage(err, "Action failed. Please try again."));
+      setPendingAction(null);
+    } finally {
+      setActionBusy(false);
     }
   };
 
-  const handleActivate = async (id: string) => {
-    if (!window.confirm("Are you sure you want to activate this election?")) {
-      return;
+  const counts = useMemo(
+    () => ({
+      total: elections.length,
+      active: elections.filter((e) => e.status === "active").length,
+      pendingAudit: elections.filter((e) => e.status === "completed" && !e.resultsPublished).length,
+      published: elections.filter((e) => e.status === "completed" && e.resultsPublished).length,
+    }),
+    [elections]
+  );
+
+  const confirmCopy = (() => {
+    if (!pendingAction) return null;
+    const title = pendingAction.election.title;
+    switch (pendingAction.type) {
+      case "activate":
+        return {
+          title: "Activate election?",
+          confirmLabel: "Activate election",
+          destructive: false,
+          body: (
+            <>
+              <p>
+                Activate <strong>{title}</strong> so eligible students can immediately cast their
+                5-position ballots?
+              </p>
+              <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                All 5 canonical positions must have at least 2 candidates. Candidate tallies will
+                remain sealed while polls are open.
+              </p>
+            </>
+          ),
+        };
+      case "close":
+        return {
+          title: "Close voting?",
+          confirmLabel: "Close election",
+          destructive: true,
+          body: (
+            <>
+              <p>
+                Close voting for <strong>{title}</strong> now? Students will no longer be able to
+                submit ballots.
+              </p>
+              <Alert tone="info">
+                Results remain <strong>sealed (Pending Audit)</strong> until you explicitly publish
+                official results.
+              </Alert>
+            </>
+          ),
+        };
+      case "publish":
+        return {
+          title: "Publish official results?",
+          confirmLabel: "Publish results",
+          destructive: false,
+          body: (
+            <>
+              <p>
+                Unseal and publish the official per-position results for <strong>{title}</strong>?
+              </p>
+              <Alert tone="warning">
+                Once published, all eligible voters will be notified and can view full candidate
+                vote counts and winners.
+              </Alert>
+            </>
+          ),
+        };
+      case "delete":
+        return {
+          title: "Delete draft election?",
+          confirmLabel: "Delete election",
+          destructive: true,
+          body: (
+            <p>
+              Permanently delete draft election <strong>{title}</strong> and its candidates? This
+              cannot be undone.
+            </p>
+          ),
+        };
     }
-
-    try {
-      setError("");
-      setMessage("");
-
-      await api.patch(`/elections/${id}/activate`);
-
-      setMessage("Election activated successfully.");
-      await fetchElections();
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message || "Unable to activate election."
-      );
-    }
-  };
-
-  const getStatusClass = (status: Election["status"]) => {
-    switch (status) {
-      case "active":
-        return "bg-success";
-      case "completed":
-        return "bg-secondary";
-      case "scheduled":
-        return "bg-info text-dark";
-      default:
-        return "bg-warning text-dark";
-    }
-  };
-
-  const getAudience = (election: Election) => {
-    if (!election.targetClass) {
-      return "All Classes";
-    }
-
-    if (!election.targetSection) {
-      return `${election.targetClass} - All Sections`;
-    }
-
-    return `${election.targetClass} - Section ${election.targetSection}`;
-  };
+  })();
 
   return (
-    <div className="min-vh-100 bg-light">
-      <nav
-        className="navbar navbar-dark px-4 py-3"
-        style={{ background: "#142f52" }}
-      >
-        <span className="navbar-brand fw-bold">
-          University Voting System
-        </span>
-
-        <button
-          className="btn btn-outline-light"
-          onClick={() => window.history.back()}
-        >
-          Back to Dashboard
-        </button>
-      </nav>
-
-      <div className="container py-5">
-        <div className="mb-4">
-          <h2 className="fw-bold">Election Management</h2>
-          <p className="text-muted">
-            Create and manage class-wise and section-wise university elections.
-          </p>
-        </div>
-
-        {message && (
-          <div className="alert alert-success alert-dismissible">
-            {message}
-            <button
-              className="btn-close"
-              onClick={() => setMessage("")}
-            />
-          </div>
-        )}
-
-        {error && (
-          <div className="alert alert-danger alert-dismissible">
-            {error}
-            <button
-              className="btn-close"
-              onClick={() => setError("")}
-            />
-          </div>
-        )}
-
-        <div className="card border-0 shadow-sm mb-5">
-          <div
-            className="card-header text-white py-3"
-            style={{ background: "#142f52" }}
-          >
-            <h5 className="mb-0">
-              {editingId ? "Update Election" : "Create New Election"}
-            </h5>
-          </div>
-
-          <div className="card-body p-4">
-            <form onSubmit={handleSubmit}>
-              <div className="mb-3">
-                <label className="form-label fw-semibold">
-                  Election Title
-                </label>
-                <input
-                  type="text"
-                  name="title"
-                  className="form-control"
-                  placeholder="e.g. Student Council Election 2027"
-                  value={form.title}
-                  onChange={handleChange}
-                  minLength={3}
-                  maxLength={150}
-                  required
-                />
-              </div>
-
-              <div className="mb-3">
-                <label className="form-label fw-semibold">
-                  Description
-                </label>
-                <textarea
-                  name="description"
-                  className="form-control"
-                  rows={3}
-                  placeholder="Enter election details..."
-                  value={form.description}
-                  onChange={handleChange}
-                  maxLength={2000}
-                />
-              </div>
-
-              <div className="row">
-                <div className="col-md-6 mb-3">
-                  <label className="form-label fw-semibold">
-                    Target Class
-                  </label>
-                  <input
-                    type="text"
-                    name="targetClass"
-                    className="form-control"
-                    placeholder="e.g. BSCS-5"
-                    value={form.targetClass}
-                    onChange={handleChange}
-                  />
-                  <small className="text-muted">
-                    Leave empty to target all classes.
-                  </small>
-                </div>
-
-                <div className="col-md-6 mb-3">
-                  <label className="form-label fw-semibold">
-                    Target Section
-                  </label>
-                  <input
-                    type="text"
-                    name="targetSection"
-                    className="form-control"
-                    placeholder="e.g. A"
-                    value={form.targetSection}
-                    onChange={handleChange}
-                  />
-                  <small className="text-muted">
-                    Leave empty to target all sections of the selected class.
-                  </small>
-                </div>
-              </div>
-
-              <div className="alert alert-info py-2">
-                <strong>Election audience:</strong>{" "}
-                {!form.targetClass.trim()
-                  ? "All Classes"
-                  : !form.targetSection.trim()
-                  ? `${form.targetClass} - All Sections`
-                  : `${form.targetClass} - Section ${form.targetSection}`}
-              </div>
-
-              <div className="row">
-                <div className="col-md-6 mb-3">
-                  <label className="form-label fw-semibold">
-                    Start Date & Time
-                  </label>
-                  <input
-                    type="datetime-local"
-                    name="startDate"
-                    className="form-control"
-                    value={form.startDate}
-                    onChange={handleChange}
-                    required
-                  />
-                </div>
-
-                <div className="col-md-6 mb-3">
-                  <label className="form-label fw-semibold">
-                    End Date & Time
-                  </label>
-                  <input
-                    type="datetime-local"
-                    name="endDate"
-                    className="form-control"
-                    value={form.endDate}
-                    onChange={handleChange}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="d-flex gap-2 mt-2">
-                <button
-                  type="submit"
-                  className="btn btn-primary px-4"
-                  disabled={saving}
-                >
-                  {saving
-                    ? "Please wait..."
-                    : editingId
-                    ? "Update Election"
-                    : "Create Election"}
-                </button>
-
-                {editingId && (
-                  <button
-                    type="button"
-                    className="btn btn-outline-secondary"
-                    onClick={resetForm}
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-            </form>
-          </div>
-        </div>
-
-        <div className="card border-0 shadow-sm">
-          <div className="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-            <h5 className="mb-0">All Elections</h5>
-
-            <button
-              className="btn btn-outline-primary btn-sm"
-              onClick={fetchElections}
-              disabled={loading}
+    <div className="vg-stack">
+      <PageHeader
+        title="Election Management"
+        description="Create, schedule, activate, close, and officially publish university elections."
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              icon={<RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />}
+              onClick={reload}
+              loading={loading}
             >
               Refresh
-            </button>
+            </Button>
+            <Button icon={<Plus size={16} strokeWidth={2} aria-hidden="true" />} onClick={openCreate}>
+              New Election
+            </Button>
+          </>
+        }
+      />
+
+      {error && (
+        <Alert tone="error" title="Couldn't load elections" onRetry={reload}>
+          {error}
+        </Alert>
+      )}
+
+      {loading && !data ? (
+        <Skeleton variant="card" rows={1} />
+      ) : (
+        <div className="vg-grid">
+          <div className="vg-card vg-kpi vg-col-3">
+            <span className="vg-kpi-label">Total Elections</span>
+            <span className="vg-kpi-value">{formatNumber(counts.total)}</span>
           </div>
-
-          <div className="card-body p-0">
-            {loading ? (
-              <div className="text-center py-5">
-                <div className="spinner-border text-primary" />
-                <p className="text-muted mt-2">Loading elections...</p>
-              </div>
-            ) : elections.length === 0 ? (
-              <div className="text-center py-5">
-                <h6>No elections found</h6>
-                <p className="text-muted mb-0">
-                  Create your first election using the form above.
-                </p>
-              </div>
-            ) : (
-              <div className="table-responsive">
-                <table className="table table-hover align-middle mb-0">
-                  <thead className="table-light">
-                    <tr>
-                      <th className="ps-3">Election</th>
-                      <th>Target Audience</th>
-                      <th>Start Date</th>
-                      <th>End Date</th>
-                      <th>Status</th>
-                      <th className="text-center">Actions</th>
-                    </tr>
-                  </thead>
-
-                  <tbody>
-                    {elections.map((election) => (
-                      <tr key={election.id}>
-                        <td className="ps-3">
-                          <div className="fw-semibold">{election.title}</div>
-                          <small className="text-muted">
-                            {election.description || "No description"}
-                          </small>
-                        </td>
-
-                        <td>
-                          <span className="badge bg-primary">
-                            {getAudience(election)}
-                          </span>
-                        </td>
-
-                        <td>
-                          {new Date(election.startDate).toLocaleString()}
-                        </td>
-
-                        <td>
-                          {new Date(election.endDate).toLocaleString()}
-                        </td>
-
-                        <td>
-                          <span
-                            className={`badge ${getStatusClass(election.status)}`}
-                          >
-                            {election.status.toUpperCase()}
-                          </span>
-                        </td>
-
-                        <td>
-                          <div className="d-flex justify-content-center gap-2 flex-wrap">
-                            {election.status === "draft" && (
-                              <>
-                                <button
-                                  className="btn btn-sm btn-outline-primary"
-                                  onClick={() => handleEdit(election)}
-                                >
-                                  Edit
-                                </button>
-
-                                <button
-                                  className="btn btn-sm btn-outline-danger"
-                                  onClick={() => handleDelete(election.id)}
-                                >
-                                  Delete
-                                </button>
-                              </>
-                            )}
-
-                            {(election.status === "draft" ||
-                              election.status === "scheduled") && (
-                              <button
-                                className="btn btn-sm btn-success"
-                                onClick={() => handleActivate(election.id)}
-                              >
-                                Activate
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+          <div className="vg-card vg-kpi vg-col-3">
+            <span className="vg-kpi-label">Active Now</span>
+            <span className="vg-kpi-value">{formatNumber(counts.active)}</span>
+          </div>
+          <div className="vg-card vg-kpi vg-col-3">
+            <span className="vg-kpi-label">Pending Audit (Sealed)</span>
+            <span className="vg-kpi-value">{formatNumber(counts.pendingAudit)}</span>
+          </div>
+          <div className="vg-card vg-kpi vg-col-3">
+            <span className="vg-kpi-label">Published Results</span>
+            <span className="vg-kpi-value">{formatNumber(counts.published)}</span>
           </div>
         </div>
-      </div>
+      )}
+
+      <section className="vg-card" aria-labelledby="elections-list-heading">
+        <div className="vg-card-head">
+          <h2 id="elections-list-heading">All Elections</h2>
+          <div className="vg-row">
+            <div style={{ position: "relative", width: 260 }}>
+              <Search
+                size={16}
+                strokeWidth={1.5}
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  left: 12,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  color: "var(--text-muted)",
+                  pointerEvents: "none",
+                }}
+              />
+              <input
+                type="search"
+                className="vg-input"
+                style={{ height: 36, paddingLeft: 36 }}
+                placeholder="Search title or class…"
+                aria-label="Search elections"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div style={{ padding: "0 24px" }}>
+          <div className="vg-tabs" role="tablist" aria-label="Filter elections by status">
+            {FILTERS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                className="vg-tab"
+                aria-selected={filter === item.id}
+                onClick={() => setFilter(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {loading && !data ? (
+          <div className="vg-card-body">
+            <Skeleton rows={5} />
+          </div>
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            title={elections.length === 0 ? "No elections yet" : "No matching elections"}
+            hint={
+              elections.length === 0
+                ? "Create your first election, add candidates across all 5 positions, and activate it."
+                : "Try clearing the search query or choosing another status tab."
+            }
+            action={
+              elections.length === 0 ? (
+                <Button className="vg-mt-2" onClick={openCreate}>
+                  Create election
+                </Button>
+              ) : (
+                <Button
+                  variant="secondary"
+                  className="vg-mt-2"
+                  onClick={() => {
+                    setFilter("all");
+                    setSearch("");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div className="vg-table-wrap">
+            <table className="vg-table">
+              <caption className="vg-sr-only">Elections roster and lifecycle controls</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Election</th>
+                  <th scope="col">Audience</th>
+                  <th scope="col">Schedule</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Results</th>
+                  <th scope="col" className="num">
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((election) => {
+                  const canEdit =
+                    election.status === "draft" ||
+                    election.status === "scheduled" ||
+                    election.status === "active";
+                  const canDelete = election.status === "draft";
+                  const canActivate =
+                    election.status === "draft" || election.status === "scheduled";
+                  const canClose = election.status === "active";
+                  const canPublish =
+                    election.status === "completed" && !election.resultsPublished;
+
+                  return (
+                    <tr key={election.id}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{election.title}</div>
+                        <span className="vg-cell-sub">
+                          {election.description || "No description"}
+                        </span>
+                      </td>
+                      <td>{audienceLabel(election)}</td>
+                      <td className="num" style={{ fontSize: 13, whiteSpace: "nowrap" }}>
+                        <div>{formatDateTime(election.startDate)}</div>
+                        <span className="vg-cell-sub">→ {formatDateTime(election.endDate)}</span>
+                      </td>
+                      <td>
+                        <StatusBadge election={election} />
+                      </td>
+                      <td>
+                        {election.resultsPublished ? (
+                          <span
+                            className="vg-row"
+                            style={{ gap: 6, color: "var(--success-text)", fontWeight: 600, fontSize: 13 }}
+                          >
+                            <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                            Published
+                          </span>
+                        ) : (
+                          <span
+                            className="vg-row"
+                            style={{ gap: 6, color: "var(--text-muted)", fontWeight: 500, fontSize: 13 }}
+                          >
+                            <Lock size={14} strokeWidth={1.5} aria-hidden="true" />
+                            Sealed
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="vg-actions">
+                          {canEdit && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<Pencil size={14} strokeWidth={1.5} aria-hidden="true" />}
+                              onClick={() => openEdit(election)}
+                            >
+                              Edit
+                            </Button>
+                          )}
+                          {canActivate && (
+                            <Button
+                              size="sm"
+                              icon={<Play size={14} strokeWidth={1.5} aria-hidden="true" />}
+                              onClick={() => setPendingAction({ type: "activate", election })}
+                            >
+                              Activate
+                            </Button>
+                          )}
+                          {canClose && (
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              icon={<Square size={14} strokeWidth={1.5} aria-hidden="true" />}
+                              onClick={() => setPendingAction({ type: "close", election })}
+                            >
+                              Close
+                            </Button>
+                          )}
+                          {canPublish && (
+                            <Button
+                              size="sm"
+                              icon={<Trophy size={14} strokeWidth={1.5} aria-hidden="true" />}
+                              onClick={() => setPendingAction({ type: "publish", election })}
+                            >
+                              Publish Results
+                            </Button>
+                          )}
+                          {election.resultsPublished && (
+                            <Link
+                              to="/admin/results"
+                              className="vg-btn vg-btn--secondary vg-btn--sm"
+                            >
+                              View Results
+                            </Link>
+                          )}
+                          {canDelete && (
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              aria-label={`Delete ${election.title}`}
+                              icon={<Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />}
+                              onClick={() => setPendingAction({ type: "delete", election })}
+                            >
+                              Delete
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <Modal
+        open={formOpen}
+        wide
+        title={editing ? "Edit Election" : "Create New Election"}
+        onClose={() => (saving ? undefined : setFormOpen(false))}
+      >
+        <form onSubmit={handleSave} noValidate className="vg-stack" style={{ gap: 16 }}>
+          {submitError && <Alert tone="error">{submitError}</Alert>}
+
+          <FormField label="Election title" error={formErrors.title} required>
+            <input
+              type="text"
+              className="vg-input"
+              placeholder="e.g. Fall 2026 Student Council General Election"
+              value={form.title}
+              onChange={(event) => setForm((prev) => ({ ...prev, title: event.target.value }))}
+            />
+          </FormField>
+
+          <FormField label="Description" error={formErrors.description}>
+            <textarea
+              className="vg-textarea"
+              rows={3}
+              placeholder="Scope, rules, and instructions for voters…"
+              value={form.description}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, description: event.target.value }))
+              }
+            />
+          </FormField>
+
+          <div className="vg-form-grid">
+            <FormField label="Start date & time" error={formErrors.startDate} required>
+              <input
+                type="datetime-local"
+                className="vg-input"
+                value={form.startDate}
+                onChange={(event) =>
+                  setForm((prev) => ({ ...prev, startDate: event.target.value }))
+                }
+              />
+            </FormField>
+
+            <FormField label="End date & time" error={formErrors.endDate} required>
+              <input
+                type="datetime-local"
+                className="vg-input"
+                value={form.endDate}
+                onChange={(event) => setForm((prev) => ({ ...prev, endDate: event.target.value }))}
+              />
+            </FormField>
+
+            <FormField
+              label="Target class"
+              hint="Leave empty for a campus-wide election."
+            >
+              <input
+                type="text"
+                className="vg-input"
+                placeholder="e.g. BSCS"
+                value={form.targetClass}
+                onChange={(event) =>
+                  setForm((prev) => ({ ...prev, targetClass: event.target.value }))
+                }
+              />
+            </FormField>
+
+            <FormField
+              label="Target section"
+              hint="Leave empty to include all sections of the class."
+            >
+              <input
+                type="text"
+                className="vg-input"
+                placeholder="e.g. A"
+                value={form.targetSection}
+                onChange={(event) =>
+                  setForm((prev) => ({ ...prev, targetSection: event.target.value }))
+                }
+              />
+            </FormField>
+          </div>
+
+          <Alert tone="info">
+            <strong>Eligible audience:</strong>{" "}
+            {audienceLabel({ targetClass: form.targetClass, targetSection: form.targetSection })}
+          </Alert>
+
+          <div className="vg-row" style={{ justifyContent: "flex-end", paddingTop: 8 }}>
+            <Button
+              variant="secondary"
+              disabled={saving}
+              onClick={() => setFormOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" loading={saving}>
+              {editing ? "Save changes" : "Create election"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(pendingAction && confirmCopy)}
+        title={confirmCopy?.title ?? ""}
+        confirmLabel={confirmCopy?.confirmLabel ?? "Confirm"}
+        destructive={confirmCopy?.destructive}
+        loading={actionBusy}
+        onConfirm={runPendingAction}
+        onCancel={() => setPendingAction(null)}
+      >
+        {confirmCopy?.body}
+      </ConfirmDialog>
     </div>
   );
 }

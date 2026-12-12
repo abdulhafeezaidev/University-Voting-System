@@ -1,4 +1,3 @@
-
 import { Request, Response } from "express";
 
 import {
@@ -8,16 +7,18 @@ import {
   markNotificationRead,
   markAllNotificationsRead
 } from "../services/notification.service";
+import type { NotificationType } from "../entities/Notification";
 
-// Uses the existing Express Request.user declaration.
-// Your authentication middleware provides userId, not id.
+const BROADCAST_ALLOWED_TYPES: NotificationType[] = [
+  "announcement",
+  "election",
+  "reminder",
+  "important"
+];
 
-export const sendBroadcast = async (
-  req: Request,
-  res: Response
-) => {
+export const sendBroadcast = async (req: Request, res: Response) => {
   try {
-    const { title, message, type } = req.body;
+    const { title, message, type, targetClass, targetSection } = req.body;
 
     if (
       typeof title !== "string" ||
@@ -33,19 +34,12 @@ export const sendBroadcast = async (
       });
     }
 
-    const allowedTypes = [
-      "announcement",
-      "election",
-      "reminder",
-      "important"
-    ];
-
     const notificationType =
-      type === undefined ? "announcement" : type;
+      type === undefined ? "announcement" : (type as NotificationType);
 
     if (
       typeof notificationType !== "string" ||
-      !allowedTypes.includes(notificationType)
+      !BROADCAST_ALLOWED_TYPES.includes(notificationType)
     ) {
       return res.status(400).json({
         success: false,
@@ -56,7 +50,15 @@ export const sendBroadcast = async (
     const result = await createBroadcastNotification({
       title: title.trim(),
       message: message.trim(),
-      type: notificationType
+      type: notificationType,
+      targetClass:
+        typeof targetClass === "string" && targetClass.trim()
+          ? targetClass.trim()
+          : null,
+      targetSection:
+        typeof targetSection === "string" && targetSection.trim()
+          ? targetSection.trim()
+          : null
     });
 
     return res.status(201).json({
@@ -74,10 +76,7 @@ export const sendBroadcast = async (
   }
 };
 
-export const getNotifications = async (
-  req: Request,
-  res: Response
-) => {
+export const getNotifications = async (req: Request, res: Response) => {
   try {
     const userId = req.user?.userId;
 
@@ -110,10 +109,7 @@ export const getNotifications = async (
   }
 };
 
-export const markRead = async (
-  req: Request,
-  res: Response
-) => {
+export const markRead = async (req: Request, res: Response) => {
   try {
     const userId = req.user?.userId;
 
@@ -126,10 +122,7 @@ export const markRead = async (
 
     const notificationId = String(req.params.id);
 
-    const updated = await markNotificationRead(
-      notificationId,
-      userId
-    );
+    const updated = await markNotificationRead(notificationId, userId);
 
     if (!updated) {
       return res.status(404).json({
@@ -152,10 +145,7 @@ export const markRead = async (
   }
 };
 
-export const markAllRead = async (
-  req: Request,
-  res: Response
-) => {
+export const markAllRead = async (req: Request, res: Response) => {
   try {
     const userId = req.user?.userId;
 

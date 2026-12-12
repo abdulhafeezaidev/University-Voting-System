@@ -6,7 +6,8 @@ import {
 } from "../validators/auth.schema";
 import {
   loginUser,
-  loginStudent
+  loginStudent,
+  getUserProfileById
 } from "../services/auth.service";
 
 export const login = async (req: Request, res: Response) => {
@@ -72,10 +73,34 @@ export const studentLogin = async (
   }
 };
 
-export const getMe = (req: Request, res: Response) => {
+export const getMe = async (req: Request, res: Response) => {
+  if (!req.user) {
+    return res.status(401).json({
+      success: false,
+      message: "Authentication required"
+    });
+  }
+
+  try {
+    const profile = await getUserProfileById(req.user.userId);
+    if (profile) {
+      return res.status(200).json({
+        success: true,
+        message: "Authenticated user details",
+        data: profile
+      });
+    }
+  } catch {
+    // Fallback to decoded JWT claims if DB lookup fails
+  }
+
   return res.status(200).json({
     success: true,
     message: "Authenticated user details",
-    data: req.user
+    data: {
+      id: req.user.userId,
+      userId: req.user.userId,
+      role: req.user.role
+    }
   });
 };

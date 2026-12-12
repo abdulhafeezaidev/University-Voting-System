@@ -1,146 +1,119 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useDispatch } from "react-redux";
-import axios from "axios";
 
-import api from "../services/api";
-import { setCredentials } from "../features/auth/authSlice";
+import AuthLayout from "../components/layout/AuthLayout";
+import Alert from "../components/ui/Alert";
+import Button from "../components/ui/Button";
+import FormField from "../components/ui/FormField";
+import api, { getErrorMessage } from "../services/api";
+import { setCredentials, type User } from "../features/auth/authSlice";
 
 interface LoginProps {
   role: "admin" | "voter";
 }
 
+interface FieldErrors {
+  email?: string;
+  password?: string;
+}
+
+function validate(email: string, password: string): FieldErrors {
+  const errors: FieldErrors = {};
+  if (!email.trim()) errors.email = "Enter your email address.";
+  else if (!/^\S+@\S+\.\S+$/.test(email.trim())) errors.email = "Enter a valid email address.";
+  if (!password) errors.password = "Enter your password.";
+  else if (password.length < 6) errors.password = "Password must be at least 6 characters.";
+  return errors;
+}
+
 function Login({ role }: LoginProps) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(false);
 
   const isAdmin = role === "admin";
+  const sessionExpired = params.get("session") === "expired";
 
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError("");
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFormError("");
+
+    const found = validate(email, password);
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
+
     setLoading(true);
-
     try {
-      const response = await api.post("/auth/login", {
+      const response = await api.post<{ data: { user: User; token: string } }>("/auth/login", {
         email: email.trim(),
         password,
       });
-
       const { user, token } = response.data.data;
 
       if (user.role !== role) {
-        setError(
-          isAdmin
-            ? "Invalid administrator account."
-            : "Invalid voter account."
-        );
+        setFormError("This account is not authorised for the administrator portal.");
         return;
       }
 
       dispatch(setCredentials({ user, token }));
-      navigate("/dashboard");
+      navigate("/dashboard", { replace: true });
     } catch (err) {
-      if (axios.isAxiosError(err)) {
-        setError(
-          err.response?.data?.message || "Login failed. Please try again."
-        );
-      } else {
-        setError("Something went wrong.");
-      }
+      setFormError(getErrorMessage(err, "Sign-in failed. Check your credentials and try again."));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <div className={`auth-brand ${isAdmin ? "admin-brand" : "voter-brand"}`}>
-          <div className="brand-icon">
-            <span>UV</span>
-          </div>
-
-          <h1>UNIVERSITY</h1>
-          <h2>ONLINE VOTING SYSTEM</h2>
-
-          <div className="brand-line"></div>
-
-          <p>Secure. Transparent. Reliable.</p>
-          <div className="brand-footer">DIGITAL DEMOCRACY PLATFORM</div>
-        </div>
-
-        <div className="auth-form-section">
-          <div className="portal-label">
-            {isAdmin ? "ADMINISTRATOR PORTAL" : "VOTER PORTAL"}
-          </div>
-
-          <h2>{isAdmin ? "Admin Login" : "Voter Login"}</h2>
-
-          <p className="auth-subtitle">
-            {isAdmin
-              ? "Sign in to manage university elections."
-              : "Sign in to participate in university elections."}
-          </p>
-
-          {error && <div className="alert alert-danger py-2">{error}</div>}
-
-          <form onSubmit={handleSubmit}>
-            <div className="mb-4">
-              <label className="auth-label">Email Address</label>
-              <input
-                type="email"
-                className="form-control auth-input"
-                placeholder="Enter your email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="mb-4">
-              <label className="auth-label">Password</label>
-              <input
-                type="password"
-                className="form-control auth-input"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="auth-submit"
-              disabled={loading}
-            >
-              {loading ? "Signing in..." : "SIGN IN"}
-            </button>
-          </form>
-
-          {!isAdmin && (
-            <p className="auth-bottom-text">
-              Don't have an account?{" "}
-              <a href="/register">Create Account</a>
-            </p>
-          )}
-
-          <div className="auth-security">
-            🔒 Secure University Authentication
-          </div>
-        </div>
+    <AuthLayout active={isAdmin ? "admin" : "student"}>
+      <div className="vg-stack" style={{ gap: 8 }}>
+        <h2 style={{ fontSize: 22 }}>{isAdmin ? "Administrator sign in" : "Voter sign in"}</h2>
+        <p>Sign in to manage university elections.</p>
       </div>
 
-      <p className="auth-copyright">
-        © 2026 University Online Voting System. All rights reserved.
+      <form className="vg-card" onSubmit={handleSubmit} noValidate>
+        {sessionExpired && !formError && (
+          <Alert tone="warning">Your session expired. Please sign in again.</Alert>
+        )}
+        {formError && <Alert tone="error">{formError}</Alert>}
+
+        <FormField label="Email address" error={errors.email} required>
+          <input
+            className="vg-input"
+            type="email"
+            autoComplete="username"
+            placeholder="admin@university.edu"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+        </FormField>
+
+        <FormField label="Password" error={errors.password} required>
+          <input
+            className="vg-input"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </FormField>
+
+        <Button type="submit" size="lg" block loading={loading}>
+          {loading ? "Signing in…" : "Sign in"}
+        </Button>
+      </form>
+
+      <p style={{ fontSize: 13, textAlign: "center" }}>
+        Student? <Link to="/student-login">Sign in with your roll number</Link>
       </p>
-    </div>
+    </AuthLayout>
   );
 }
 

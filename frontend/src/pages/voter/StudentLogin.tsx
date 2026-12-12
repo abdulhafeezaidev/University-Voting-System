@@ -1,108 +1,103 @@
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useDispatch } from "react-redux";
 
-import { useState } from "react";
-import api from "../../services/api";
+import AuthLayout from "../../components/layout/AuthLayout";
+import Alert from "../../components/ui/Alert";
+import Button from "../../components/ui/Button";
+import FormField from "../../components/ui/FormField";
+import api, { getErrorMessage } from "../../services/api";
+import { setCredentials, type User } from "../../features/auth/authSlice";
 
-export default function StudentLogin() {
+interface FieldErrors {
+  rollNumber?: string;
+  accessCode?: string;
+}
+
+function StudentLogin() {
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
 
   const [rollNumber, setRollNumber] = useState("");
   const [accessCode, setAccessCode] = useState("");
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
 
-  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError("");
+  const sessionExpired = params.get("session") === "expired";
 
-    if (!rollNumber.trim() || !accessCode) {
-      setError("Please enter your roll number and access code.");
-      return;
-    }
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFormError("");
 
+    const found: FieldErrors = {};
+    if (!rollNumber.trim()) found.rollNumber = "Enter your roll number.";
+    if (!accessCode) found.accessCode = "Enter your access code.";
+    else if (accessCode.length < 6) found.accessCode = "Access code must be at least 6 characters.";
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
+
+    setLoading(true);
     try {
-      setLoading(true);
-
-      const response = await api.post("/auth/student-login", {
-        rollNumber: rollNumber.trim(),
-        accessCode
-      });
-
-      const { token, user } = response.data.data;
-
-      localStorage.setItem("token", token);
-      localStorage.setItem("user", JSON.stringify(user));
-
-      // Reload so the existing Redux auth state can read saved credentials.
-      window.location.href = "/dashboard";
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message ||
-        "Login failed. Please check your credentials."
+      const response = await api.post<{ data: { user: User; token: string } }>(
+        "/auth/student-login",
+        { rollNumber: rollNumber.trim(), accessCode }
       );
+      const { user, token } = response.data.data;
+      dispatch(setCredentials({ user, token }));
+      navigate("/dashboard", { replace: true });
+    } catch (err) {
+      setFormError(getErrorMessage(err, "Roll number or access code is incorrect."));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="container min-vh-100 d-flex align-items-center justify-content-center py-5">
-      <div className="card shadow border-0 p-4" style={{ width: "100%", maxWidth: "430px" }}>
-        <div className="text-center mb-4">
-          <h2 className="fw-bold">Student Login</h2>
-          <p className="text-muted">
-            University Online Voting System
-          </p>
-        </div>
-
-        <form onSubmit={handleLogin}>
-          <div className="mb-3">
-            <label className="form-label fw-semibold">
-              Roll Number
-            </label>
-            <input
-              type="text"
-              className="form-control"
-              placeholder="e.g. BSCS-001"
-              value={rollNumber}
-              onChange={(e) => setRollNumber(e.target.value)}
-              autoComplete="username"
-              required
-            />
-          </div>
-
-          <div className="mb-3">
-            <label className="form-label fw-semibold">
-              Private Access Code
-            </label>
-            <input
-              type="password"
-              className="form-control"
-              placeholder="Enter your access code"
-              value={accessCode}
-              onChange={(e) => setAccessCode(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-          </div>
-
-          {error && (
-            <div className="alert alert-danger" role="alert">
-              {error}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            className="btn btn-primary w-100"
-            disabled={loading}
-          >
-            {loading ? "Signing in..." : "Login"}
-          </button>
-        </form>
-
-        <p className="text-center text-muted small mt-4 mb-0">
-          Only admin-approved students can access this system.
-        </p>
+    <AuthLayout active="student">
+      <div className="vg-stack" style={{ gap: 8 }}>
+        <h2 style={{ fontSize: 22 }}>Student sign in</h2>
+        <p>Use the roll number and access code issued by the election office.</p>
       </div>
-    </div>
+
+      <form className="vg-card" onSubmit={handleSubmit} noValidate>
+        {sessionExpired && !formError && (
+          <Alert tone="warning">Your session expired. Please sign in again.</Alert>
+        )}
+        {formError && <Alert tone="error">{formError}</Alert>}
+
+        <FormField label="Roll number" error={errors.rollNumber} required>
+          <input
+            className="vg-input"
+            type="text"
+            autoComplete="username"
+            placeholder="e.g. BSCS-2023-001"
+            value={rollNumber}
+            onChange={(event) => setRollNumber(event.target.value)}
+          />
+        </FormField>
+
+        <FormField label="Access code" error={errors.accessCode} required>
+          <input
+            className="vg-input"
+            type="password"
+            autoComplete="current-password"
+            value={accessCode}
+            onChange={(event) => setAccessCode(event.target.value)}
+          />
+        </FormField>
+
+        <Button type="submit" size="lg" block loading={loading}>
+          {loading ? "Verifying…" : "Sign in to vote"}
+        </Button>
+      </form>
+
+      <p style={{ fontSize: 13, textAlign: "center" }}>
+        No access code yet? <Link to="/register">How to get access</Link>
+      </p>
+    </AuthLayout>
   );
 }
+
+export default StudentLogin;

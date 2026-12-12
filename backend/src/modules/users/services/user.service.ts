@@ -1,9 +1,17 @@
 
 import bcrypt from "bcrypt";
 import { AppDataSource } from "../../../infra/database/data-source";
+import { CACHE_KEYS, cacheService } from "../../../infra/cache/redis";
 import { User } from "../entities/User";
 
-const userRepository = AppDataSource.getRepository(User);
+const getUserRepository = () => AppDataSource.getRepository(User);
+
+const invalidateRosterCaches = async () => {
+  await Promise.all([
+    cacheService.del(CACHE_KEYS.reportsAdmin),
+    cacheService.delByPrefix("results:")
+  ]);
+};
 
 export interface CreateStudentInput {
   fullName: string;
@@ -22,7 +30,7 @@ export interface UpdateStudentInput {
 }
 
 export const getAllVoters = async () => {
-  return userRepository.find({
+  return getUserRepository().find({
     where: { role: "voter" },
     select: {
       id: true,
@@ -43,6 +51,7 @@ export const updateVoterStatus = async (
   voterId: string,
   isActive: boolean
 ) => {
+  const userRepository = getUserRepository();
   const voter = await userRepository.findOne({
     where: { id: voterId, role: "voter" }
   });
@@ -52,11 +61,13 @@ export const updateVoterStatus = async (
   }
 
   voter.isActive = isActive;
-  return userRepository.save(voter);
+  const saved = await userRepository.save(voter);
+  await invalidateRosterCaches();
+  return saved;
 };
 
 export const getAllStudents = async () => {
-  return userRepository.find({
+  return getUserRepository().find({
     where: { role: "voter" },
     select: {
       id: true,
@@ -78,6 +89,7 @@ export const getAllStudents = async () => {
 export const createStudent = async (
   data: CreateStudentInput
 ) => {
+  const userRepository = getUserRepository();
   const rollNumber = data.rollNumber.trim();
 
   const existing = await userRepository.findOne({
@@ -102,6 +114,7 @@ export const createStudent = async (
   });
 
   const saved = await userRepository.save(student);
+  await invalidateRosterCaches();
 
   return {
     id: saved.id,
@@ -117,6 +130,7 @@ export const updateStudent = async (
   studentId: string,
   data: UpdateStudentInput
 ) => {
+  const userRepository = getUserRepository();
   const student = await userRepository.findOne({
     where: {
       id: studentId,
@@ -152,6 +166,7 @@ export const updateStudent = async (
   }
 
   const saved = await userRepository.save(student);
+  await invalidateRosterCaches();
 
   return {
     id: saved.id,

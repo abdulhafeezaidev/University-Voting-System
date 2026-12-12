@@ -1,228 +1,394 @@
-
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import api from "../../services/api";
-import Navbar from "../../components/layout/Navbar";
+import { CheckCircle2, Lock, RefreshCw, ShieldAlert, Trophy } from "lucide-react";
 
-interface CandidateResult {
-  candidateId: string;
-  candidateName: string;
-  totalVotes: number;
-  percentage: number;
-}
+import { announceNotificationsChanged } from "../../components/layout/shell-events";
+import Alert from "../../components/ui/Alert";
+import Button from "../../components/ui/Button";
+import ConfirmDialog from "../../components/ui/ConfirmDialog";
+import EmptyState from "../../components/ui/EmptyState";
+import PageHeader from "../../components/ui/PageHeader";
+import ProgressBar from "../../components/ui/ProgressBar";
+import Skeleton from "../../components/ui/Skeleton";
+import { useToast } from "../../components/ui/toast-context";
+import StatusBadge from "../../components/vms/StatusBadge";
+import TallyCard from "../../components/vms/TallyCard";
+import { useAsync } from "../../hooks/useAsync";
+import api, { getErrorMessage } from "../../services/api";
+import type { ElectionResultData } from "../../types/api";
+import { formatDateTime, formatNumber, formatPercent } from "../../utils/format";
 
-interface ElectionResult {
-  election: {
-    id: string;
-    title: string;
-    status: string;
-    targetClass: string | null;
-    targetSection: string | null;
-  };
-  totalCandidates: number;
-  totalVotes: number;
-  resultStatus: string;
-  winners: CandidateResult[];
-  candidates: CandidateResult[];
-}
+type ResultsFilter = "all" | "pending_audit" | "active" | "published";
+
+const FILTERS: { id: ResultsFilter; label: string }[] = [
+  { id: "all", label: "All elections" },
+  { id: "pending_audit", label: "Pending Audit" },
+  { id: "active", label: "Active" },
+  { id: "published", label: "Published" },
+];
 
 function AdminResults() {
-  const [results, setResults] = useState<ElectionResult[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const { notify } = useToast();
+  const [filter, setFilter] = useState<ResultsFilter>("all");
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [publishTarget, setPublishTarget] = useState<ElectionResultData | null>(null);
+  const [publishing, setPublishing] = useState(false);
 
-  useEffect(() => {
-    let active = true;
+  const { data, loading, error, reload } = useAsync(
+    async (signal) => {
+      const response = await api.get<{ data: ElectionResultData[] }>("/results", { signal });
+      return Array.isArray(response.data?.data) ? response.data.data : [];
+    },
+    [],
+    "Couldn't load election results."
+  );
 
-    const loadResults = async () => {
-      try {
-        const response = await api.get("/results");
+  const results = useMemo(() => data ?? [], [data]);
 
-        if (active && response.data.success) {
-          setResults(response.data.data);
-        }
-      } catch (err: unknown) {
-        if (active) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Unable to load election results."
-          );
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
+  const filtered = useMemo(
+    () =>
+      results.filter((item) => {
+        const { status, resultsPublished } = item.election;
+        if (filter === "pending_audit") return status === "completed" && !resultsPublished;
+        if (filter === "active") return status === "active";
+        if (filter === "published") return status === "completed" && resultsPublished;
+        return true;
+      }),
+    [results, filter]
+  );
 
-    loadResults();
+  const activeItem = useMemo(() => {
+    if (filtered.length === 0) return null;
+    return filtered.find((item) => item.election.id === selectedId) ?? filtered[0];
+  }, [filtered, selectedId]);
 
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const panelStyle = {
-    background: "#ffffff",
-    border: "1px solid #e2e8f0",
-    borderRadius: "12px",
-    padding: "20px",
-    marginBottom: "20px"
+  const handlePublish = async () => {
+    if (!publishTarget) return;
+    setPublishing(true);
+    try {
+      const res = await api.patch<{ data?: { notificationsSent?: number } }>(
+        `/elections/${publishTarget.election.id}/publish-results`
+      );
+      const sent = res.data?.data?.notificationsSent;
+      notify(
+        "success",
+        sent !== undefined
+          ? `Official results published (${formatNumber(sent)} voters notified).`
+          : "Official results published."
+      );
+      announceNotificationsChanged();
+      setPublishTarget(null);
+      reload();
+    } catch (err) {
+      notify("error", getErrorMessage(err, "Could not publish results."));
+    } finally {
+      setPublishing(false);
+    }
   };
 
   return (
-    <div style={{ minHeight: "100vh", background: "#f4f7fb" }}>
-      <Navbar />
-
-      <main style={{ maxWidth: "1150px", margin: "auto", padding: "28px 20px" }}>
-        <div style={{ marginBottom: "24px" }}>
-          <Link to="/dashboard" style={{ color: "#2563eb" }}>
-            ← Dashboard
-          </Link>
-          <h1 style={{ color: "#142f52", marginBottom: "6px" }}>
-            Election Results
-          </h1>
-          <p style={{ color: "#64748b" }}>
-            Review candidate votes and election outcomes.
-          </p>
-        </div>
-
-        {loading && <p>Loading election results...</p>}
-
-        {error && (
-          <div style={{ ...panelStyle, color: "#b91c1c" }}>
-            {error}
-          </div>
-        )}
-
-        {!loading && !error && results.length === 0 && (
-          <div style={panelStyle}>No elections found.</div>
-        )}
-
-        {results.map((item) => (
-          <section key={item.election.id} style={panelStyle}>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: "12px"
-              }}
+    <div className="vg-stack">
+      <PageHeader
+        title="Results & Audit Console"
+        description="Inspect per-position tallies, verify winners, and unseal official results once auditing completes."
+        actions={
+          <>
+            <Link to="/admin/elections" className="vg-btn vg-btn--secondary">
+              Manage elections
+            </Link>
+            <Button
+              variant="secondary"
+              icon={<RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />}
+              onClick={reload}
+              loading={loading}
             >
-              <div>
-                <h2 style={{ color: "#142f52", margin: "0 0 8px" }}>
-                  {item.election.title}
-                </h2>
-                <p style={{ color: "#64748b", margin: 0 }}>
-                  {item.election.targetClass || "All Classes"}
-                  {item.election.targetSection
-                    ? ` / Section ${item.election.targetSection}`
-                    : ""}
-                </p>
-              </div>
+              Refresh
+            </Button>
+          </>
+        }
+      />
 
-              <span
-                style={{
-                  background:
-                    item.election.status === "completed"
-                      ? "#dcfce7"
-                      : "#e2e8f0",
-                  color:
-                    item.election.status === "completed"
-                      ? "#166534"
-                      : "#334155",
-                  padding: "7px 12px",
-                  borderRadius: "18px",
-                  height: "fit-content",
-                  textTransform: "capitalize"
-                }}
-              >
-                {item.election.status}
-              </span>
-            </div>
+      {error && (
+        <Alert tone="error" title="Couldn't load results" onRetry={reload}>
+          {error}
+        </Alert>
+      )}
 
-            <div
-              style={{
-                display: "flex",
-                gap: "25px",
-                flexWrap: "wrap",
-                margin: "18px 0"
-              }}
-            >
-              <strong>Total Votes: {item.totalVotes}</strong>
-              <strong>Total Candidates: {item.totalCandidates}</strong>
-            </div>
-
-            {item.election.status === "completed" && (
-              <div
-                style={{
-                  background: "#eff6ff",
-                  borderRadius: "9px",
-                  padding: "13px",
-                  marginBottom: "15px"
-                }}
-              >
-                <strong style={{ color: "#1e40af" }}>
-                  {item.resultStatus === "no_votes"
-                    ? "No votes were cast"
-                    : item.resultStatus === "tie"
-                      ? "Election result: Tie"
-                      : `Winner: ${item.winners[0]?.candidateName}`}
-                </strong>
-                {item.winners.length > 0 && (
-                  <p style={{ margin: "5px 0 0", color: "#1e40af" }}>
-                    {item.winners.map((winner) => winner.candidateName).join(", ")}
-                    {" — "}
-                    {item.winners[0].totalVotes} votes
-                  </p>
-                )}
-              </div>
-            )}
-
-            {item.candidates.length === 0 ? (
-              <p style={{ color: "#64748b" }}>No candidates in this election.</p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    minWidth: "450px"
-                  }}
-                >
-                  <thead>
-                    <tr style={{ background: "#f1f5f9", textAlign: "left" }}>
-                      <th style={{ padding: "12px" }}>Candidate</th>
-                      <th style={{ padding: "12px" }}>Votes</th>
-                      <th style={{ padding: "12px" }}>Percentage</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {item.candidates.map((candidate) => (
-                      <tr key={candidate.candidateId}>
-                        <td style={{ padding: "12px", borderBottom: "1px solid #e2e8f0" }}>
-                          {candidate.candidateName}
-                        </td>
-                        <td style={{ padding: "12px", borderBottom: "1px solid #e2e8f0" }}>
-                          {candidate.totalVotes}
-                        </td>
-                        <td style={{ padding: "12px", borderBottom: "1px solid #e2e8f0" }}>
-                          {candidate.percentage}%
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {item.election.status !== "completed" && (
-              <p style={{ color: "#64748b", fontSize: "13px", marginBottom: 0 }}>
-                This election is not completed. Results are visible to admins only.
-              </p>
-            )}
-          </section>
+      <div className="vg-tabs" role="tablist" aria-label="Filter results by publication status">
+        {FILTERS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            className="vg-tab"
+            aria-selected={filter === item.id}
+            onClick={() => setFilter(item.id)}
+          >
+            {item.label}
+          </button>
         ))}
-      </main>
+      </div>
+
+      {loading && !data ? (
+        <div className="vg-stack">
+          <Skeleton variant="card" rows={1} />
+          <Skeleton variant="card" rows={2} />
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="vg-card">
+          <EmptyState
+            icon={<Trophy size={40} strokeWidth={1.5} aria-hidden="true" />}
+            title={results.length === 0 ? "No elections found" : "No elections match this filter"}
+            hint={
+              results.length === 0
+                ? "Create and run an election to inspect tallies here."
+                : "Select another tab to view other elections."
+            }
+          />
+        </div>
+      ) : (
+        <>
+          <section className="vg-card" aria-label="Select election">
+            <div className="vg-card-body vg-row vg-row--between">
+              <div className="vg-field" style={{ flex: 1, minWidth: 260, maxWidth: 520 }}>
+                <label className="vg-label" htmlFor="admin-results-election-select">
+                  Election
+                </label>
+                <select
+                  id="admin-results-election-select"
+                  className="vg-select"
+                  value={activeItem?.election.id ?? ""}
+                  onChange={(event) => setSelectedId(event.target.value)}
+                >
+                  {filtered.map((item) => (
+                    <option key={item.election.id} value={item.election.id}>
+                      {item.election.title} (
+                      {item.election.resultsPublished
+                        ? "Published"
+                        : item.election.status === "completed"
+                          ? "Pending Audit · Sealed"
+                          : item.election.status.toUpperCase()}
+                      )
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {activeItem && (
+                <div className="vg-row">
+                  <StatusBadge election={activeItem.election} />
+                  {activeItem.election.status === "completed" &&
+                    !activeItem.election.resultsPublished && (
+                      <Button
+                        icon={<Trophy size={16} strokeWidth={1.5} aria-hidden="true" />}
+                        onClick={() => setPublishTarget(activeItem)}
+                      >
+                        Publish Official Results
+                      </Button>
+                    )}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {activeItem && (
+            <div className="vg-stack">
+              {activeItem.election.resultsPublished ? (
+                <Alert tone="success" title="Official results published">
+                  Voters can view full per-position tallies and winners.
+                  {activeItem.resultsPublishedAt
+                    ? ` Published ${formatDateTime(activeItem.resultsPublishedAt)}.`
+                    : ""}
+                </Alert>
+              ) : activeItem.election.status === "completed" ? (
+                <Alert tone="warning" title="Sealed — Pending Official Publication">
+                  Voters currently see the Sealed Results screen (turnout only). Review the
+                  per-position tallies below, then publish official results when audit checks pass.
+                </Alert>
+              ) : (
+                <Alert tone="info" title="Admin audit preview (results sealed from voters)">
+                  This election is <strong>{activeItem.election.status}</strong>. Voters cannot see
+                  candidate vote counts until the election is closed and results are published.
+                </Alert>
+              )}
+
+              <div className="vg-grid">
+                <div className="vg-card vg-kpi vg-col-3">
+                  <span className="vg-kpi-label">Turnout Rate</span>
+                  <span className="vg-kpi-value">
+                    {formatPercent(activeItem.turnout.turnoutPercentage)}
+                  </span>
+                  <ProgressBar
+                    value={activeItem.turnout.turnoutPercentage}
+                    label="Election turnout"
+                  />
+                  <span className="vg-kpi-sub num">
+                    {formatNumber(activeItem.turnout.totalVotersParticipated)} of{" "}
+                    {formatNumber(activeItem.turnout.eligibleVoters)} eligible
+                  </span>
+                </div>
+
+                <div className="vg-card vg-kpi vg-col-3">
+                  <span className="vg-kpi-label">Voters Participated</span>
+                  <span className="vg-kpi-value">
+                    {formatNumber(activeItem.turnout.totalVotersParticipated)}
+                  </span>
+                  <span className="vg-kpi-sub">Unique verified voters</span>
+                </div>
+
+                <div className="vg-card vg-kpi vg-col-3">
+                  <span className="vg-kpi-label">Position Votes Cast</span>
+                  <span className="vg-kpi-value">
+                    {formatNumber(activeItem.totalBallotsCast ?? 0)}
+                  </span>
+                  <span className="vg-kpi-sub">
+                    {formatNumber(activeItem.totalCandidates)} candidates across{" "}
+                    {formatNumber(activeItem.positions.length)} positions
+                  </span>
+                </div>
+
+                <div className="vg-card vg-kpi vg-col-3">
+                  <span className="vg-kpi-label">Publication State</span>
+                  <span
+                    className="vg-kpi-value vg-row"
+                    style={{ fontSize: 20, gap: 8, marginTop: 4 }}
+                  >
+                    {activeItem.election.resultsPublished ? (
+                      <>
+                        <CheckCircle2
+                          size={22}
+                          strokeWidth={1.75}
+                          style={{ color: "var(--success)" }}
+                          aria-hidden="true"
+                        />
+                        Published
+                      </>
+                    ) : (
+                      <>
+                        <Lock
+                          size={20}
+                          strokeWidth={1.75}
+                          style={{ color: "var(--warning)" }}
+                          aria-hidden="true"
+                        />
+                        Sealed
+                      </>
+                    )}
+                  </span>
+                  <span className="vg-kpi-sub">
+                    {activeItem.election.targetClass
+                      ? `${activeItem.election.targetClass}${activeItem.election.targetSection ? ` · Section ${activeItem.election.targetSection}` : ""}`
+                      : "Campus-wide"}
+                  </span>
+                </div>
+              </div>
+
+              <section className="vg-card" aria-labelledby="winners-summary-heading">
+                <div className="vg-card-head">
+                  <h2 id="winners-summary-heading">Per-Position Winner Breakdown</h2>
+                  {activeItem.election.status === "completed" &&
+                    !activeItem.election.resultsPublished && (
+                      <span
+                        className="vg-row"
+                        style={{ gap: 6, fontSize: 12, color: "var(--warning-text)" }}
+                      >
+                        <ShieldAlert size={16} strokeWidth={1.5} aria-hidden="true" />
+                        Unpublished audit preview
+                      </span>
+                    )}
+                </div>
+
+                {activeItem.positions.length === 0 ? (
+                  <EmptyState
+                    title="No positions recorded"
+                    hint="Add candidates to this election to track position tallies."
+                  />
+                ) : (
+                  <div className="vg-table-wrap">
+                    <table className="vg-table">
+                      <caption className="vg-sr-only">
+                        Per-position winners for {activeItem.election.title}
+                      </caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Position</th>
+                          <th scope="col">Leading / Winner</th>
+                          <th scope="col">Status</th>
+                          <th scope="col" className="num">
+                            Winning Votes
+                          </th>
+                          <th scope="col" className="num">
+                            Total Position Votes
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeItem.positions.map((pos) => {
+                          const isTie =
+                            pos.resultStatus.toLowerCase().includes("tie") ||
+                            pos.winners.length > 1;
+                          const noVotes = pos.totalVotes === 0;
+                          const winnerNames =
+                            pos.winners.length > 0
+                              ? pos.winners.map((w) => w.candidateName).join(", ")
+                              : "—";
+                          const topVotes = pos.winners[0]?.totalVotes ?? 0;
+
+                          return (
+                            <tr key={pos.position}>
+                              <td style={{ fontWeight: 600 }}>{pos.position}</td>
+                              <td>{noVotes ? "—" : winnerNames}</td>
+                              <td>
+                                {noVotes ? (
+                                  <StatusBadge tone="neutral" label="No votes" />
+                                ) : isTie ? (
+                                  <StatusBadge tone="pending" label="Tie" />
+                                ) : (
+                                  <StatusBadge tone="active" label="Winner" />
+                                )}
+                              </td>
+                              <td className="num mono">{formatNumber(topVotes)}</td>
+                              <td className="num mono">{formatNumber(pos.totalVotes)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              {activeItem.positions.length > 0 && (
+                <div className="vg-grid">
+                  {activeItem.positions.map((pos) => (
+                    <div key={pos.position} className="vg-col-6">
+                      <TallyCard result={pos} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(publishTarget)}
+        title="Publish Official Results?"
+        confirmLabel="Publish Official Results"
+        loading={publishing}
+        onConfirm={handlePublish}
+        onCancel={() => setPublishTarget(null)}
+      >
+        <p>
+          You are about to unseal and publish official results for{" "}
+          <strong>{publishTarget?.election.title}</strong>.
+        </p>
+        <Alert tone="warning">
+          All eligible voters will receive a notification and gain access to the full 5-position
+          candidate tallies and winners.
+        </Alert>
+      </ConfirmDialog>
     </div>
   );
 }

@@ -1,15 +1,42 @@
-
 import { Request, Response } from "express";
 import {
-  getElectionResults,
+  getElectionResultsForRole,
   getAllAdminResults
 } from "../services/result.service";
+
+export const getRoleAwareResults = async (req: Request, res: Response) => {
+  try {
+    const electionId = String(req.params.electionId);
+    const role = req.user?.role ?? "voter";
+
+    const results = await getElectionResultsForRole(electionId, role);
+
+    return res.status(200).json({
+      success: true,
+      message: results.masked
+        ? results.message
+        : "Election results retrieved successfully",
+      data: results
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Unable to retrieve election results";
+
+    const statusCode = message === "Election not found" ? 404 : 400;
+
+    return res.status(statusCode).json({
+      success: false,
+      message
+    });
+  }
+};
 
 export const getResults = async (req: Request, res: Response) => {
   try {
     const electionId = String(req.params.electionId);
-
-    const results = await getElectionResults(electionId, true);
+    const results = await getElectionResultsForRole(electionId, "admin");
 
     return res.status(200).json({
       success: true,
@@ -22,8 +49,7 @@ export const getResults = async (req: Request, res: Response) => {
         ? error.message
         : "Unable to retrieve election results";
 
-    const statusCode =
-      message === "Election not found" ? 404 : 400;
+    const statusCode = message === "Election not found" ? 404 : 400;
 
     return res.status(statusCode).json({
       success: false,
@@ -32,18 +58,17 @@ export const getResults = async (req: Request, res: Response) => {
   }
 };
 
-export const getStudentResults = async (
-  req: Request,
-  res: Response
-) => {
+export const getStudentResults = async (req: Request, res: Response) => {
   try {
     const electionId = String(req.params.electionId);
-
-    const results = await getElectionResults(electionId, false);
+    const role = req.user?.role ?? "voter";
+    const results = await getElectionResultsForRole(electionId, role);
 
     return res.status(200).json({
       success: true,
-      message: "Published election results retrieved successfully",
+      message: results.masked
+        ? results.message
+        : "Published election results retrieved successfully",
       data: results
     });
   } catch (error) {
@@ -52,8 +77,7 @@ export const getStudentResults = async (
         ? error.message
         : "Unable to retrieve election results";
 
-    const statusCode =
-      message === "Election not found" ? 404 : 403;
+    const statusCode = message === "Election not found" ? 404 : 400;
 
     return res.status(statusCode).json({
       success: false,
@@ -62,10 +86,7 @@ export const getStudentResults = async (
   }
 };
 
-export const getAllResults = async (
-  _req: Request,
-  res: Response
-) => {
+export const getAllResults = async (_req: Request, res: Response) => {
   try {
     const results = await getAllAdminResults();
 

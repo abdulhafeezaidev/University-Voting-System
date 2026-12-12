@@ -1,352 +1,471 @@
+import { useMemo, useState, type FormEvent } from "react";
+import { Pencil, Plus, Search, UserCheck, UserX } from "lucide-react";
 
-import { useEffect, useState } from "react";
-import api from "../../services/api";
+import Alert from "../../components/ui/Alert";
+import Button from "../../components/ui/Button";
+import ConfirmDialog from "../../components/ui/ConfirmDialog";
+import EmptyState from "../../components/ui/EmptyState";
+import FormField from "../../components/ui/FormField";
+import Modal from "../../components/ui/Modal";
+import PageHeader from "../../components/ui/PageHeader";
+import Skeleton from "../../components/ui/Skeleton";
+import { useToast } from "../../components/ui/toast-context";
+import StatusBadge from "../../components/vms/StatusBadge";
+import { useAsync } from "../../hooks/useAsync";
+import api, { getErrorMessage } from "../../services/api";
+import type { Student } from "../../types/api";
+import { formatNumber } from "../../utils/format";
 
-interface Student {
-  id: string;
+const FORM_ID = "student-form";
+const MIN_ACCESS_CODE = 6;
+
+type StatusFilter = "all" | "active" | "inactive";
+
+interface FormState {
   fullName: string;
   rollNumber: string;
   className: string;
   section: string;
-  isActive: boolean;
-  createdAt?: string;
+  accessCode: string;
 }
 
-export default function StudentManagement() {
-  const [students, setStudents] = useState<Student[]>([]);
-  const [loading, setLoading] = useState(true);
+type FormErrors = Partial<Record<keyof FormState, string>>;
+
+const emptyForm: FormState = {
+  fullName: "",
+  rollNumber: "",
+  className: "",
+  section: "",
+  accessCode: "",
+};
+
+function StudentManagement() {
+  const { notify } = useToast();
+
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<Student | null>(null);
+  const [form, setForm] = useState<FormState>(emptyForm);
+  const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [toggling, setToggling] = useState<Student | null>(null);
+  const [toggleBusy, setToggleBusy] = useState(false);
+  const [activatingId, setActivatingId] = useState<string | null>(null);
 
-  const [form, setForm] = useState({
-    fullName: "",
-    rollNumber: "",
-    className: "",
-    section: "",
-    accessCode: ""
-  });
+  const students = useAsync<Student[]>(
+    async (signal) => {
+      const response = await api.get<{ data?: Student[] }>("/users/students", { signal });
+      return response.data.data ?? [];
+    },
+    [],
+    "Unable to load students."
+  );
 
-  const loadStudents = async () => {
-    try {
-      setLoading(true);
-      const response = await api.get("/users/students");
-      setStudents(response.data.data || []);
-      setError("");
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message || "Unable to load students."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  const list = useMemo(() => students.data ?? [], [students.data]);
+  const activeCount = list.filter((student) => student.isActive !== false).length;
 
-  useEffect(() => {
-    loadStudents();
-  }, []);
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setForm({
-      ...form,
-      [e.target.name]: e.target.value
+  const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return list.filter((student) => {
+      const active = student.isActive !== false;
+      if (statusFilter === "active" && !active) return false;
+      if (statusFilter === "inactive" && active) return false;
+      if (!query) return true;
+      return [student.fullName, student.rollNumber, student.className, student.section]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query));
     });
+  }, [list, search, statusFilter]);
+
+  const openModal = (student: Student | null) => {
+    setEditing(student);
+    setErrors({});
+    setForm(
+      student
+        ? {
+            fullName: student.fullName,
+            rollNumber: student.rollNumber ?? "",
+            className: student.className ?? "",
+            section: student.section ?? "",
+            accessCode: "",
+          }
+        : emptyForm
+    );
+    setModalOpen(true);
   };
 
-  const handleAddStudent = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError("");
-    setSuccess("");
+  const closeModal = () => {
+    if (!saving) setModalOpen(false);
+  };
 
+  const updateForm = (key: keyof FormState, value: string) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setErrors((current) => ({ ...current, [key]: undefined }));
+  };
+
+  const validate = (): FormErrors => {
+    const next: FormErrors = {};
+    const name = form.fullName.trim();
+    if (name.length < 3) next.fullName = "Enter a name of at least 3 characters.";
+    if (!editing && !form.rollNumber.trim()) next.rollNumber = "Enter the roll number.";
+    if (!form.className.trim()) next.className = "Enter the class.";
+    if (!form.section.trim()) next.section = "Enter the section.";
+    if (!editing && form.accessCode.length < MIN_ACCESS_CODE) {
+      next.accessCode = `Access code must be at least ${MIN_ACCESS_CODE} characters.`;
+    } else if (editing && form.accessCode && form.accessCode.length < MIN_ACCESS_CODE) {
+      next.accessCode = `A new access code must be at least ${MIN_ACCESS_CODE} characters.`;
+    }
+    return next;
+  };
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const found = validate();
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
+
+    setSaving(true);
     try {
-      setSaving(true);
-
-      await api.post("/users/students", {
-        ...form,
-        fullName: form.fullName.trim(),
-        rollNumber: form.rollNumber.trim(),
-        className: form.className.trim(),
-        section: form.section.trim()
-      });
-
-      setSuccess("Student added successfully.");
-
-      setForm({
-        fullName: "",
-        rollNumber: "",
-        className: "",
-        section: "",
-        accessCode: ""
-      });
-
-      await loadStudents();
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message || "Unable to add student."
-      );
+      if (editing) {
+        const payload: Record<string, string> = {
+          fullName: form.fullName.trim(),
+          className: form.className.trim(),
+          section: form.section.trim(),
+        };
+        if (form.accessCode) payload.accessCode = form.accessCode;
+        await api.patch(`/users/students/${editing.id}`, payload);
+        notify("success", form.accessCode ? "Student updated and access code reset." : "Student updated.");
+      } else {
+        await api.post("/users/students", {
+          fullName: form.fullName.trim(),
+          rollNumber: form.rollNumber.trim(),
+          className: form.className.trim(),
+          section: form.section.trim(),
+          accessCode: form.accessCode,
+        });
+        notify("success", "Student added.");
+      }
+      setModalOpen(false);
+      students.reload();
+    } catch (error) {
+      notify("error", getErrorMessage(error, "Unable to save the student. Please try again."));
     } finally {
       setSaving(false);
     }
   };
 
-  const handleStatusChange = async (student: Student) => {
-    setError("");
-    setSuccess("");
-
+  const setActive = async (student: Student, isActive: boolean) => {
+    if (isActive) setActivatingId(student.id);
+    else setToggleBusy(true);
     try {
-      await api.patch(`/users/students/${student.id}`, {
-        isActive: !student.isActive
-      });
-
-      setSuccess(
-        `${student.fullName} has been ${
-          student.isActive ? "deactivated" : "activated"
-        }.`
-      );
-
-      await loadStudents();
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message || "Unable to update student."
-      );
+      await api.patch(`/users/students/${student.id}`, { isActive });
+      notify("success", `${student.fullName} was ${isActive ? "activated" : "deactivated"}.`);
+      setToggling(null);
+      students.reload();
+    } catch (error) {
+      notify("error", getErrorMessage(error, "Unable to update the student."));
+    } finally {
+      setToggleBusy(false);
+      setActivatingId(null);
     }
   };
 
-  const handleEdit = async (student: Student) => {
-    const fullName = window.prompt("Student name:", student.fullName);
-    if (fullName === null) return;
+  const addButton = (
+    <Button icon={<Plus size={20} strokeWidth={1.5} />} onClick={() => openModal(null)}>
+      Add student
+    </Button>
+  );
 
-    const className = window.prompt("Class:", student.className);
-    if (className === null) return;
+  const renderBody = () => {
+    if (students.loading && !students.data) {
+      return (
+        <div className="vg-card-body">
+          <Skeleton rows={6} />
+        </div>
+      );
+    }
 
-    const section = window.prompt("Section:", student.section);
-    if (section === null) return;
+    if (students.error && !students.data) {
+      return (
+        <div className="vg-card-body">
+          <Alert tone="error" title="Could not load students" onRetry={students.reload}>
+            {students.error}
+          </Alert>
+        </div>
+      );
+    }
 
-    const accessCode = window.prompt(
-      "New access code (leave blank to keep current code):"
+    if (list.length === 0) {
+      return (
+        <EmptyState
+          title="No students yet"
+          hint="Add approved students so they can sign in with their roll number and access code."
+          action={addButton}
+        />
+      );
+    }
+
+    if (filtered.length === 0) {
+      return (
+        <EmptyState
+          title="No students match your filters"
+          hint="Try a different search term or status."
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setSearch("");
+                setStatusFilter("all");
+              }}
+            >
+              Clear filters
+            </Button>
+          }
+        />
+      );
+    }
+
+    return (
+      <div className="vg-table-wrap">
+        <table className="vg-table">
+          <thead>
+            <tr>
+              <th scope="col">Student</th>
+              <th scope="col">Class</th>
+              <th scope="col">Section</th>
+              <th scope="col">Status</th>
+              <th scope="col" className="num">
+                Actions
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((student) => {
+              const active = student.isActive !== false;
+              return (
+                <tr key={student.id}>
+                  <td>
+                    <strong>{student.fullName}</strong>
+                    <span className="vg-cell-sub">{student.rollNumber ?? "—"}</span>
+                  </td>
+                  <td>{student.className || "—"}</td>
+                  <td>{student.section || "—"}</td>
+                  <td>
+                    <StatusBadge
+                      tone={active ? "active" : "neutral"}
+                      label={active ? "Active" : "Inactive"}
+                    />
+                  </td>
+                  <td>
+                    <div className="vg-actions">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<Pencil size={20} strokeWidth={1.5} />}
+                        onClick={() => openModal(student)}
+                        aria-label={`Edit ${student.fullName}`}
+                      >
+                        Edit
+                      </Button>
+                      {active ? (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          icon={<UserX size={20} strokeWidth={1.5} />}
+                          onClick={() => setToggling(student)}
+                          aria-label={`Deactivate ${student.fullName}`}
+                        >
+                          Deactivate
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<UserCheck size={20} strokeWidth={1.5} />}
+                          loading={activatingId === student.id}
+                          onClick={() => setActive(student, true)}
+                          aria-label={`Activate ${student.fullName}`}
+                        >
+                          Activate
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     );
-
-    if (accessCode === null) return;
-
-    const updatedData: {
-      fullName: string;
-      className: string;
-      section: string;
-      accessCode?: string;
-    } = {
-      fullName: fullName.trim(),
-      className: className.trim(),
-      section: section.trim()
-    };
-
-    if (accessCode.trim()) {
-      updatedData.accessCode = accessCode.trim();
-    }
-
-    try {
-      setError("");
-      setSuccess("");
-
-      await api.patch(
-        `/users/students/${student.id}`,
-        updatedData
-      );
-
-      setSuccess("Student information updated.");
-      await loadStudents();
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message || "Unable to edit student."
-      );
-    }
   };
+
+  const showControls = list.length > 0;
 
   return (
-    <div className="container py-4">
-      <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
-        <div>
-          <h2 className="fw-bold mb-1">Student Management</h2>
-          <p className="text-muted mb-0">
-            Add and manage approved students.
-          </p>
-        </div>
+    <>
+      <PageHeader
+        title="Student Management"
+        description="Add approved students, edit their details, reset access codes and control who can sign in."
+        actions={showControls ? addButton : undefined}
+      />
 
-        <span className="badge bg-primary fs-6">
-          Total Students: {students.length}
-        </span>
-      </div>
-
-      {error && (
-        <div className="alert alert-danger">{error}</div>
-      )}
-
-      {success && (
-        <div className="alert alert-success">{success}</div>
-      )}
-
-      <div className="card border-0 shadow-sm mb-4">
-        <div className="card-header bg-white py-3">
-          <h5 className="mb-0 fw-bold">Add New Student</h5>
-        </div>
-
-        <div className="card-body">
-          <form onSubmit={handleAddStudent}>
-            <div className="row g-3">
-              <div className="col-md-6">
-                <label className="form-label">Full Name</label>
-                <input
-                  className="form-control"
-                  name="fullName"
-                  value={form.fullName}
-                  onChange={handleChange}
-                  placeholder="Student full name"
-                  minLength={3}
-                  maxLength={100}
-                  required
-                />
-              </div>
-
-              <div className="col-md-6">
-                <label className="form-label">Roll Number</label>
-                <input
-                  className="form-control"
-                  name="rollNumber"
-                  value={form.rollNumber}
-                  onChange={handleChange}
-                  placeholder="e.g. BSCS-001"
-                  maxLength={50}
-                  required
-                />
-              </div>
-
-              <div className="col-md-4">
-                <label className="form-label">Class</label>
-                <input
-                  className="form-control"
-                  name="className"
-                  value={form.className}
-                  onChange={handleChange}
-                  placeholder="e.g. BSCS"
-                  required
-                />
-              </div>
-
-              <div className="col-md-4">
-                <label className="form-label">Section</label>
-                <input
-                  className="form-control"
-                  name="section"
-                  value={form.section}
-                  onChange={handleChange}
-                  placeholder="e.g. A"
-                  required
-                />
-              </div>
-
-              <div className="col-md-4">
-                <label className="form-label">Private Access Code</label>
-                <input
-                  className="form-control"
-                  type="password"
-                  name="accessCode"
-                  value={form.accessCode}
-                  onChange={handleChange}
-                  placeholder="Minimum 6 characters"
-                  minLength={6}
-                  maxLength={72}
-                  required
-                />
-              </div>
-
-              <div className="col-12">
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={saving}
-                >
-                  {saving ? "Adding..." : "Add Student"}
-                </button>
-              </div>
+      <div className="vg-stack">
+        {showControls && (
+          <div className="vg-grid">
+            <div className="vg-card vg-kpi vg-col-4">
+              <span className="vg-kpi-label">Total students</span>
+              <span className="vg-kpi-value">{formatNumber(list.length)}</span>
             </div>
-          </form>
-        </div>
-      </div>
+            <div className="vg-card vg-kpi vg-col-4">
+              <span className="vg-kpi-label">Active</span>
+              <span className="vg-kpi-value">{formatNumber(activeCount)}</span>
+            </div>
+            <div className="vg-card vg-kpi vg-col-4">
+              <span className="vg-kpi-label">Inactive</span>
+              <span className="vg-kpi-value">{formatNumber(list.length - activeCount)}</span>
+            </div>
+          </div>
+        )}
 
-      <div className="card border-0 shadow-sm">
-        <div className="card-header bg-white py-3">
-          <h5 className="mb-0 fw-bold">Registered Students</h5>
-        </div>
+        {students.error && students.data && (
+          <Alert tone="error" title="Could not refresh students" onRetry={students.reload}>
+            {students.error}
+          </Alert>
+        )}
 
-        <div className="card-body">
-          {loading ? (
-            <p className="text-center py-4">Loading students...</p>
-          ) : students.length === 0 ? (
-            <p className="text-center text-muted py-4">
-              No students have been added yet.
-            </p>
-          ) : (
-            <div className="table-responsive">
-              <table className="table table-hover align-middle">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Roll Number</th>
-                    <th>Class</th>
-                    <th>Section</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {students.map((student) => (
-                    <tr key={student.id}>
-                      <td className="fw-semibold">
-                        {student.fullName}
-                      </td>
-                      <td>{student.rollNumber}</td>
-                      <td>{student.className}</td>
-                      <td>{student.section}</td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            student.isActive
-                              ? "bg-success"
-                              : "bg-secondary"
-                          }`}
-                        >
-                          {student.isActive ? "Active" : "Inactive"}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="d-flex gap-2 flex-wrap">
-                          <button
-                            className="btn btn-sm btn-outline-primary"
-                            onClick={() => handleEdit(student)}
-                          >
-                            Edit
-                          </button>
-
-                          <button
-                            className={`btn btn-sm ${
-                              student.isActive
-                                ? "btn-outline-danger"
-                                : "btn-outline-success"
-                            }`}
-                            onClick={() => handleStatusChange(student)}
-                          >
-                            {student.isActive ? "Deactivate" : "Activate"}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        <section className="vg-card" aria-label="Students">
+          {showControls && (
+            <div className="vg-card-head">
+              <div style={{ position: "relative", flex: "1 1 240px", maxWidth: 360 }}>
+                <Search className="vg-search-icon" size={20} strokeWidth={1.5} aria-hidden="true" />
+                <input
+                  className="vg-input"
+                  style={{ paddingLeft: 40 }}
+                  type="search"
+                  placeholder="Search name, roll number, class…"
+                  aria-label="Search students"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+              </div>
+              <select
+                className="vg-select"
+                style={{ width: "auto" }}
+                aria-label="Filter by status"
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+              >
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
             </div>
           )}
-        </div>
+          {renderBody()}
+        </section>
       </div>
-    </div>
+
+      <Modal
+        open={modalOpen}
+        title={editing ? "Edit student" : "Add student"}
+        onClose={closeModal}
+        wide
+        footer={
+          <>
+            <Button variant="secondary" onClick={closeModal} disabled={saving}>
+              Cancel
+            </Button>
+            <Button type="submit" form={FORM_ID} loading={saving}>
+              {editing ? "Save changes" : "Add student"}
+            </Button>
+          </>
+        }
+      >
+        <form id={FORM_ID} onSubmit={onSubmit} noValidate>
+          <div className="vg-form-grid">
+            <FormField label="Full name" required error={errors.fullName}>
+              <input
+                className="vg-input"
+                value={form.fullName}
+                maxLength={100}
+                autoComplete="off"
+                onChange={(event) => updateForm("fullName", event.target.value)}
+              />
+            </FormField>
+            <FormField
+              label="Roll number"
+              required={!editing}
+              error={errors.rollNumber}
+              hint={editing ? "Roll numbers cannot be changed." : undefined}
+            >
+              <input
+                className="vg-input"
+                value={form.rollNumber}
+                maxLength={50}
+                placeholder="e.g. BSCS-001"
+                autoComplete="off"
+                disabled={Boolean(editing)}
+                onChange={(event) => updateForm("rollNumber", event.target.value)}
+              />
+            </FormField>
+            <FormField label="Class" required error={errors.className}>
+              <input
+                className="vg-input"
+                value={form.className}
+                placeholder="e.g. BSCS"
+                autoComplete="off"
+                onChange={(event) => updateForm("className", event.target.value)}
+              />
+            </FormField>
+            <FormField label="Section" required error={errors.section}>
+              <input
+                className="vg-input"
+                value={form.section}
+                placeholder="e.g. A"
+                autoComplete="off"
+                onChange={(event) => updateForm("section", event.target.value)}
+              />
+            </FormField>
+            <FormField
+              label={editing ? "Reset access code" : "Access code"}
+              className="vg-span-2"
+              required={!editing}
+              error={errors.accessCode}
+              hint={
+                editing
+                  ? `Leave blank to keep the current code. New codes need at least ${MIN_ACCESS_CODE} characters.`
+                  : `At least ${MIN_ACCESS_CODE} characters. Share it with the student securely.`
+              }
+            >
+              <input
+                className="vg-input"
+                value={form.accessCode}
+                autoComplete="off"
+                onChange={(event) => updateForm("accessCode", event.target.value)}
+              />
+            </FormField>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={toggling !== null}
+        title="Deactivate student?"
+        confirmLabel="Deactivate"
+        destructive
+        loading={toggleBusy}
+        onConfirm={() => toggling && setActive(toggling, false)}
+        onCancel={() => setToggling(null)}
+      >
+        <p>
+          {toggling?.fullName} will no longer be able to sign in or vote until the account is
+          reactivated.
+        </p>
+      </ConfirmDialog>
+    </>
   );
 }
+
+export default StudentManagement;

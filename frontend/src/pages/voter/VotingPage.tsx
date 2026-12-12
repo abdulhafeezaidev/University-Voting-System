@@ -1,345 +1,408 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { useSelector } from "react-redux";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 
-import { useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
-import api from "../../services/api";
+import type { RootState } from "../../app/store";
+import Alert from "../../components/ui/Alert";
+import Avatar from "../../components/ui/Avatar";
+import Button from "../../components/ui/Button";
+import Modal from "../../components/ui/Modal";
+import PageHeader from "../../components/ui/PageHeader";
+import Skeleton from "../../components/ui/Skeleton";
+import AuditTokenCard from "../../components/vms/AuditTokenCard";
+import BallotCandidateCard from "../../components/vms/BallotCandidateCard";
+import StatusBadge from "../../components/vms/StatusBadge";
+import VoterVerificationBox from "../../components/vms/VoterVerificationBox";
+import { useAsync } from "../../hooks/useAsync";
+import api, { getErrorCode, getErrorMessage } from "../../services/api";
+import {
+  POSITIONS,
+  type Candidate,
+  type Election,
+  type VoteHistoryItem,
+  type VoteReceipt,
+} from "../../types/api";
+import { downloadTextFile, formatDateTime, formatUtcTimestamp } from "../../utils/format";
 
-interface Candidate {
-  id: string;
-  fullName: string;
-  manifesto?: string | null;
-  electionId: string;
+type Selections = Record<string, string>;
+
+function draftKey(electionId: string, userId?: string): string {
+  return `vg:ballot-draft:${userId ?? "anon"}:${electionId}`;
 }
 
-interface VotingHistory {
-  electionId: string;
-}
-
-interface NavigationState {
-  candidateId?: string;
-  candidateName?: string;
+function readDraft(key: string): Selections {
+  try {
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(key) ?? "{}");
+    return parsed && typeof parsed === "object" ? (parsed as Selections) : {};
+  } catch {
+    return {};
+  }
 }
 
 function VotingPage() {
-  const { electionId } = useParams<{ electionId: string }>();
+  const { electionId = "" } = useParams();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const key = draftKey(electionId, user?.id);
 
-  const navigate = useNavigate();
-  const location = useLocation();
+  const [selections, setSelections] = useState<Selections>(() => readDraft(key));
+  const [step, setStep] = useState(0);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [manifesto, setManifesto] = useState<Candidate | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [receipt, setReceipt] = useState<VoteReceipt | null>(null);
+  const [alreadyVotedLocal, setAlreadyVotedLocal] = useState(false);
 
-  const navigationState =
-    location.state as NavigationState | null;
-
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [selectedCandidate, setSelectedCandidate] = useState(
-    navigationState?.candidateId || ""
+  const { data, loading, error, reload } = useAsync(
+    async (signal) => {
+      const [election, candidates, history] = await Promise.all([
+        api.get<{ data: Election }>(`/elections/${electionId}`, { signal }),
+        api.get<{ data: Candidate[] }>(`/candidates/election/${electionId}`, { signal }),
+        api.get<{ data: VoteHistoryItem[] }>("/votes/history", { signal }),
+      ]);
+      return {
+        election: election.data.data,
+        candidates: candidates.data.data,
+        voted: history.data.data.some((item) => item.electionId === electionId),
+      };
+    },
+    [electionId],
+    "Couldn't load this ballot."
   );
 
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [hasVoted, setHasVoted] = useState(false);
+  const election = data?.election;
+  const candidates = useMemo(() => data?.candidates ?? [], [data]);
+  const alreadyVoted = (data?.voted ?? false) || alreadyVotedLocal;
 
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  // Only keep draft choices that still point at a real candidate for that position.
+  const validSelections = useMemo(() => {
+    const result: Selections = {};
+    for (const position of POSITIONS) {
+      const chosen = selections[position];
+      if (chosen && candidates.some((c) => c.id === chosen && c.position === position)) {
+        result[position] = chosen;
+      }
+    }
+    return result;
+  }, [selections, candidates]);
 
   useEffect(() => {
-    let mounted = true;
-
-    const loadVotingData = async () => {
-      if (!electionId) {
-        setError("Invalid election.");
-        setLoading(false);
-        return;
-      }
-
-      try {
-        setLoading(true);
-        setError("");
-
-        const response = await api.get(
-          `/candidates?electionId=${encodeURIComponent(electionId)}`
-        );
-
-        const data = response.data?.data;
-
-        if (!Array.isArray(data)) {
-          throw new Error("Invalid candidate data received.");
-        }
-
-        if (mounted) {
-          setCandidates(
-            data.filter(
-              (candidate: Candidate) =>
-                candidate.electionId === electionId
-            )
-          );
-        }
-      } catch (err: any) {
-        if (mounted) {
-          setError(
-            err.response?.data?.message ||
-            err.message ||
-            "Unable to load candidates."
-          );
-        }
-      } finally {
-        if (mounted) {
-          setLoading(false);
-        }
-      }
-
-      // Check voting history to update the page.
-      // Backend remains responsible for enforcing voting security.
-      try {
-        const historyResponse = await api.get("/votes/history");
-        const history = historyResponse.data?.data;
-
-        if (mounted && Array.isArray(history)) {
-          const alreadyVoted = history.some(
-            (record: VotingHistory) =>
-              record.electionId === electionId
-          );
-
-          if (alreadyVoted) {
-            setHasVoted(true);
-          }
-        }
-      } catch {
-        // History check is supplementary.
-        // The backend still prevents duplicate voting.
-      }
-    };
-
-    loadVotingData();
-
-    return () => {
-      mounted = false;
-    };
-  }, [electionId]);
-
-  const submitVote = async () => {
-    if (!electionId || !selectedCandidate) {
-      setError("Please select a candidate first.");
-      return;
+    if (receipt || alreadyVoted) {
+      sessionStorage.removeItem(key);
+    } else {
+      sessionStorage.setItem(key, JSON.stringify(selections));
     }
+  }, [selections, key, receipt, alreadyVoted]);
 
-    if (submitting || hasVoted || success) {
-      return;
+  const byPosition = useMemo(() => {
+    const map: Record<string, Candidate[]> = {};
+    for (const position of POSITIONS) {
+      map[position] = candidates.filter((c) => c.position === position);
     }
+    return map;
+  }, [candidates]);
 
-    const confirmed = window.confirm(
-      "Are you sure you want to submit your vote? You cannot vote again in this election."
-    );
+  const missingPositions = POSITIONS.filter((position) => byPosition[position].length === 0);
+  const selectedCount = Object.keys(validSelections).length;
+  const complete = selectedCount === POSITIONS.length;
+  const currentPosition = POSITIONS[step];
 
-    if (!confirmed) {
-      return;
-    }
+  const choose = (position: string, candidateId: string) => {
+    setSelections((prev) => ({ ...prev, [position]: candidateId }));
+  };
+
+  const castBallot = async () => {
+    if (submitting || !complete) return;
+    setSubmitting(true);
+    setSubmitError("");
 
     try {
-      setSubmitting(true);
-      setError("");
-      setSuccess("");
-
-      const response = await api.post("/votes", {
+      const response = await api.post<{ data: VoteReceipt }>("/votes", {
         electionId,
-        candidateId: selectedCandidate
+        selections: POSITIONS.map((position) => ({
+          position,
+          candidateId: validSelections[position],
+        })),
       });
-
-      setSuccess(
-        response.data?.message ||
-        "Your vote has been submitted successfully."
-      );
-
-      setHasVoted(true);
-    } catch (err: any) {
-      const status = err.response?.status;
-
-      const message =
-        err.response?.data?.message ||
-        "Unable to submit your vote. Please try again.";
-
-      if (status === 409 || message.toLowerCase().includes("already voted")) {
-        setHasVoted(true);
+      setReceipt(response.data.data);
+      setSelections({});
+      setReviewOpen(false);
+    } catch (err) {
+      if (getErrorCode(err) === "ALREADY_VOTED") {
+        setAlreadyVotedLocal(true);
+        setReviewOpen(false);
+      } else {
+        setSubmitError(
+          getErrorMessage(err, "Your ballot could not be submitted. Your selections are saved — try again.")
+        );
       }
-
-      setError(message);
     } finally {
       setSubmitting(false);
     }
   };
 
-  return (
-    <div className="min-vh-100 bg-light">
-      <nav
-        className="navbar navbar-dark px-4 py-3"
-        style={{ background: "#142f52" }}
-      >
-        <span className="navbar-brand fw-bold">
-          University Voting System
-        </span>
+  const downloadReceipt = () => {
+    if (!receipt) return;
+    downloadTextFile(
+      `voteguard-receipt-${receipt.auditReceiptShort}.txt`,
+      [
+        "VoteGuard — Audit Trail Token Receipt",
+        `Election: ${election?.title ?? receipt.electionId}`,
+        `Audit Trail Token: ${receipt.auditReceiptToken}`,
+        `Short code: ${receipt.auditReceiptShort}`,
+        `Verified timestamp: ${formatUtcTimestamp(receipt.submittedAt)}`,
+        "",
+        "This token does not reveal who you voted for.",
+      ].join("\n")
+    );
+  };
 
-        <button
-          className="btn btn-outline-light"
-          onClick={() =>
-            navigate(
-              `/voter/elections/${electionId}/candidates`
-            )
-          }
-        >
-          Back to Candidates
-        </button>
+  /* ---------- Receipt ---------- */
+  if (receipt) {
+    return (
+      <div className="vg-stack" style={{ maxWidth: 640 }}>
+        <PageHeader
+          title="Your ballot is in"
+          description="Your five selections were sealed. The token below proves your ballot was counted without revealing your choices."
+        />
+        <AuditTokenCard
+          token={receipt.auditReceiptToken}
+          short={receipt.auditReceiptShort}
+          timestamp={receipt.submittedAt}
+          electionTitle={election?.title}
+          onDownload={downloadReceipt}
+        />
+        <div className="vg-row">
+          <Link to="/voter/history" className="vg-btn vg-btn--lg">
+            Voting history
+          </Link>
+          <Link to="/dashboard" className="vg-btn vg-btn--secondary vg-btn--lg">
+            Back to dashboard
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- Loading / error / ineligible ---------- */
+  if (loading && !data) {
+    return (
+      <div className="vg-stack">
+        <PageHeader title="Ballot" />
+        <Skeleton variant="card" rows={3} />
+      </div>
+    );
+  }
+
+  if (error || !election) {
+    return (
+      <div className="vg-stack">
+        <PageHeader title="Ballot" />
+        <Alert tone="error" title="Couldn't open this ballot" onRetry={reload}>
+          {error ?? "Election not found."}
+        </Alert>
+      </div>
+    );
+  }
+
+  const header = (
+    <PageHeader
+      title={election.title}
+      description={`Choose one candidate for each of the ${POSITIONS.length} positions, then review and cast your ballot.`}
+      actions={<StatusBadge election={election} />}
+    />
+  );
+
+  if (alreadyVoted) {
+    return (
+      <div className="vg-stack">
+        {header}
+        <VoterVerificationBox alreadyVoted />
+        <div className="vg-row">
+          <Link to="/voter/history" className="vg-btn vg-btn--lg">
+            View my receipt
+          </Link>
+          <Link to={`/voter/elections/${election.id}/results`} className="vg-btn vg-btn--secondary vg-btn--lg">
+            Election results
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (election.status !== "active") {
+    return (
+      <div className="vg-stack">
+        {header}
+        <Alert tone="warning" title="This election is not open for voting">
+          {election.status === "completed"
+            ? "Voting has ended for this election."
+            : `Voting opens ${formatDateTime(election.startDate)}.`}
+        </Alert>
+        <div>
+          <Link to="/voter/elections" className="vg-btn vg-btn--secondary">
+            <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+            Back to elections
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (missingPositions.length > 0) {
+    return (
+      <div className="vg-stack">
+        {header}
+        <Alert tone="error" title="This ballot is incomplete">
+          No candidates are registered for: {missingPositions.join(", ")}. Please contact the election office.
+        </Alert>
+      </div>
+    );
+  }
+
+  /* ---------- Ballot ---------- */
+  const positionCandidates = byPosition[currentPosition];
+
+  return (
+    <div className="vg-stack">
+      {header}
+
+      <VoterVerificationBox
+        name={user?.fullName}
+        rollNumber={user?.rollNumber}
+        className={user?.className}
+        section={user?.section}
+      />
+
+      <nav aria-label="Ballot positions">
+        <ol className="vg-stepper">
+          {POSITIONS.map((position, index) => (
+            <li key={position}>
+              <button
+                type="button"
+                className="vg-step"
+                aria-current={index === step ? "step" : undefined}
+                data-done={Boolean(validSelections[position])}
+                onClick={() => setStep(index)}
+              >
+                <span className="vg-step-mark">
+                  {validSelections[position] ? <Check size={14} strokeWidth={3} aria-hidden="true" /> : index + 1}
+                </span>
+                {position}
+                {validSelections[position] && <span className="vg-sr-only"> (selected)</span>}
+              </button>
+            </li>
+          ))}
+        </ol>
       </nav>
 
-      <main className="container py-5">
-        <div className="row justify-content-center">
-          <div className="col-lg-9">
-
-            <div className="mb-4">
-              <h2 className="fw-bold">Cast Your Vote</h2>
-
-              <p className="text-muted">
-                Select one candidate carefully before submitting
-                your vote.
-              </p>
+      <fieldset className="vg-position">
+        <legend>
+          {currentPosition}{" "}
+          <span className="num" style={{ fontSize: 14, fontWeight: 500, color: "var(--text-muted)" }}>
+            · {step + 1} of {POSITIONS.length}
+          </span>
+        </legend>
+        <div className="vg-grid" role="group" aria-label={`${currentPosition} candidates`}>
+          {positionCandidates.map((candidate) => (
+            <div key={candidate.id} className="vg-col-4">
+              <BallotCandidateCard
+                candidate={candidate}
+                selected={validSelections[currentPosition] === candidate.id}
+                onSelect={() => choose(currentPosition, candidate.id)}
+                onReadMore={() => setManifesto(candidate)}
+              />
             </div>
-
-            {error && (
-              <div className="alert alert-danger">
-                {error}
-              </div>
-            )}
-
-            {success && (
-              <div className="alert alert-success">
-                <h5 className="fw-bold">
-                  Vote Submitted Successfully!
-                </h5>
-
-                <p className="mb-0">{success}</p>
-              </div>
-            )}
-
-            {hasVoted && !success && (
-              <div className="alert alert-warning">
-                <h5 className="fw-bold">
-                  Already Voted
-                </h5>
-
-                <p className="mb-0">
-                  You have already submitted your vote
-                  in this election.
-                </p>
-              </div>
-            )}
-
-            {loading ? (
-              <div className="text-center py-5">
-                <div className="spinner-border text-primary" />
-                <p className="mt-2">
-                  Loading candidates...
-                </p>
-              </div>
-            ) : candidates.length === 0 ? (
-              <div className="card border-0 shadow-sm p-5 text-center">
-                <h5>No Candidates Available</h5>
-
-                <p className="text-muted mb-0">
-                  No candidates have been added to this election.
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="card border-0 shadow-sm mb-4">
-                  <div className="card-body p-4">
-                    <h5 className="fw-bold mb-3">
-                      Select Your Candidate
-                    </h5>
-
-                    {candidates.map((candidate, index) => (
-                      <label
-                        key={candidate.id}
-                        className="d-flex align-items-start gap-3 border rounded p-3 mb-3"
-                        style={{
-                          cursor: hasVoted ? "not-allowed" : "pointer",
-                          background:
-                            selectedCandidate === candidate.id
-                              ? "#eef4ff"
-                              : "white",
-                          borderColor:
-                            selectedCandidate === candidate.id
-                              ? "#0d6efd"
-                              : "#dee2e6"
-                        }}
-                      >
-                        <input
-                          type="radio"
-                          name="candidate"
-                          className="form-check-input mt-1"
-                          value={candidate.id}
-                          checked={
-                            selectedCandidate === candidate.id
-                          }
-                          disabled={hasVoted || submitting}
-                          onChange={() =>
-                            setSelectedCandidate(candidate.id)
-                          }
-                        />
-
-                        <div className="flex-grow-1">
-                          <h6 className="fw-bold mb-1">
-                            {candidate.fullName}
-                          </h6>
-
-                          <p className="text-muted small mb-0">
-                            Candidate #{index + 1}
-                          </p>
-
-                          <p className="mt-2 mb-0">
-                            {candidate.manifesto ||
-                              "No manifesto available."}
-                          </p>
-                        </div>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="alert alert-info">
-                  <strong>Important:</strong> You can vote only
-                  once in this election. Your ballot is stored
-                  separately from your voting participation record.
-                </div>
-
-                <div className="d-grid gap-2">
-                  <button
-                    className="btn btn-primary btn-lg"
-                    onClick={submitVote}
-                    disabled={
-                      !selectedCandidate ||
-                      submitting ||
-                      hasVoted ||
-                      Boolean(success)
-                    }
-                  >
-                    {submitting
-                      ? "Submitting Vote..."
-                      : hasVoted
-                      ? "Already Voted"
-                      : "Confirm and Submit Vote"}
-                  </button>
-
-                  <button
-                    className="btn btn-outline-secondary"
-                    onClick={() =>
-                      navigate("/voter/history")
-                    }
-                  >
-                    View Voting History
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
+          ))}
         </div>
-      </main>
+      </fieldset>
+
+      <div className="vg-row vg-row--between">
+        <Button
+          variant="secondary"
+          size="lg"
+          icon={<ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />}
+          disabled={step === 0}
+          onClick={() => setStep((s) => Math.max(0, s - 1))}
+        >
+          Previous
+        </Button>
+        {step < POSITIONS.length - 1 && (
+          <Button
+            size="lg"
+            disabled={!validSelections[currentPosition]}
+            onClick={() => setStep((s) => Math.min(POSITIONS.length - 1, s + 1))}
+          >
+            Next position
+            <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
+          </Button>
+        )}
+      </div>
+
+      <div className="vg-ballot-bar">
+        <span className="num" aria-live="polite">
+          <strong style={{ color: "var(--text-primary)" }}>
+            {selectedCount} of {POSITIONS.length}
+          </strong>{" "}
+          positions selected
+        </span>
+        <Button size="lg" disabled={!complete} onClick={() => setReviewOpen(true)}>
+          Review Ballot
+        </Button>
+      </div>
+
+      <Modal
+        open={reviewOpen}
+        alert
+        wide
+        title="Review your ballot"
+        onClose={() => (submitting ? undefined : setReviewOpen(false))}
+        footer={
+          <>
+            <Button variant="secondary" size="lg" disabled={submitting} onClick={() => setReviewOpen(false)}>
+              Back to ballot
+            </Button>
+            <Button size="lg" loading={submitting} onClick={castBallot}>
+              Confirm &amp; Cast Ballot
+            </Button>
+          </>
+        }
+      >
+        <ul className="vg-review-list">
+          {POSITIONS.map((position) => {
+            const chosen = candidates.find((c) => c.id === validSelections[position]);
+            return (
+              <li key={position} className="vg-review-item">
+                <Avatar name={chosen?.fullName ?? position} imageUrl={chosen?.imageUrl} size="sm" />
+                <div>
+                  <div className="vg-review-pos">{position}</div>
+                  <div className="vg-review-name">{chosen?.fullName ?? "—"}</div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <Alert tone="warning">You cannot change your vote after submission.</Alert>
+        {submitError && (
+          <Alert tone="error" title="Ballot not submitted">
+            {submitError}
+          </Alert>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(manifesto)}
+        title={manifesto ? `${manifesto.fullName} — manifesto` : "Manifesto"}
+        onClose={() => setManifesto(null)}
+        footer={
+          <Button variant="secondary" onClick={() => setManifesto(null)}>
+            Close
+          </Button>
+        }
+      >
+        <p style={{ whiteSpace: "pre-wrap", maxWidth: "70ch" }}>{manifesto?.manifesto}</p>
+      </Modal>
     </div>
   );
 }

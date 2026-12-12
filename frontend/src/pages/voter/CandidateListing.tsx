@@ -1,193 +1,98 @@
+import { Link, useParams } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
 
-import { useEffect } from "react";
-import { useDispatch, useSelector } from "react-redux";
-import { useNavigate, useParams } from "react-router-dom";
-
-import type { RootState, AppDispatch } from "../../app/store";
-import { fetchCandidates } from "../../features/candidates/candidateSlice";
-
-const API_ORIGIN = "http://localhost:5000";
-
-const getCandidateImage = (candidate: unknown): string | null => {
-  const item = candidate as { imageUrl?: string | null };
-
-  if (!item.imageUrl) return null;
-
-  return item.imageUrl.startsWith("http")
-    ? item.imageUrl
-    : `${API_ORIGIN}${item.imageUrl.startsWith("/") ? "" : "/"}${item.imageUrl}`;
-};
+import Alert from "../../components/ui/Alert";
+import Avatar from "../../components/ui/Avatar";
+import EmptyState from "../../components/ui/EmptyState";
+import PageHeader from "../../components/ui/PageHeader";
+import Skeleton from "../../components/ui/Skeleton";
+import StatusBadge from "../../components/vms/StatusBadge";
+import { useAsync } from "../../hooks/useAsync";
+import api from "../../services/api";
+import { POSITIONS, type Candidate, type Election } from "../../types/api";
 
 function CandidateListing() {
-  const { electionId } = useParams<{ electionId: string }>();
+  const { electionId = "" } = useParams();
 
-  const dispatch = useDispatch<AppDispatch>();
-  const navigate = useNavigate();
-
-  const { candidates, loading, error } = useSelector(
-    (state: RootState) => state.candidates
+  const { data, loading, error, reload } = useAsync(
+    async (signal) => {
+      const [election, candidates] = await Promise.all([
+        api.get<{ data: Election }>(`/elections/${electionId}`, { signal }),
+        api.get<{ data: Candidate[] }>(`/candidates/election/${electionId}`, { signal }),
+      ]);
+      return { election: election.data.data, candidates: candidates.data.data };
+    },
+    [electionId],
+    "Couldn't load the candidates for this election."
   );
 
-  useEffect(() => {
-    if (electionId) {
-      dispatch(fetchCandidates(electionId));
-    }
-  }, [dispatch, electionId]);
-
-  const electionCandidates = candidates.filter(
-    (candidate) => candidate.electionId === electionId
-  );
+  const election = data?.election;
+  const candidates = data?.candidates ?? [];
 
   return (
-    <div className="min-vh-100 bg-light">
-      <nav
-        className="navbar navbar-dark px-3 px-md-4 py-3"
-        style={{ background: "#142f52" }}
-      >
-        <span className="navbar-brand fw-bold">
-          University Voting System
-        </span>
-
-        <button
-          className="btn btn-outline-light btn-sm"
-          onClick={() => navigate("/voter/elections")}
-        >
-          Back to Elections
-        </button>
-      </nav>
-
-      <main className="container py-4 py-md-5">
-        <div className="mb-4">
-          <h2 className="fw-bold">Election Candidates</h2>
-          <p className="text-muted">
-            Review candidate profiles and manifestos before voting.
-          </p>
-        </div>
-
-        {loading && (
-          <div className="text-center py-5">
-            <div className="spinner-border text-primary" />
-            <p className="mt-2">Loading candidates...</p>
-          </div>
-        )}
-
-        {error && (
-          <div className="alert alert-danger">{error}</div>
-        )}
-
-        {!loading && !error && electionCandidates.length === 0 && (
-          <div className="card border-0 shadow-sm p-5 text-center">
-            <h5>No Candidates Available</h5>
-            <p className="text-muted mb-0">
-              No candidates have been added to this election yet.
-            </p>
-          </div>
-        )}
-
-        {!loading && !error && electionCandidates.length > 0 && (
+    <div className="vg-stack">
+      <PageHeader
+        title={election ? `Candidates — ${election.title}` : "Candidates"}
+        description="Read each manifesto carefully. You will confirm one candidate per position on the ballot."
+        actions={
           <>
-            <div className="row g-4">
-              {electionCandidates.map((candidate, index) => {
-                const imageUrl = getCandidateImage(candidate);
+            <Link to="/voter/elections" className="vg-btn vg-btn--secondary">
+              <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+              Elections
+            </Link>
+            {election?.status === "active" && (
+              <Link to={`/voter/elections/${election.id}/vote`} className="vg-btn">
+                Go to ballot
+              </Link>
+            )}
+          </>
+        }
+      />
 
-                return (
-                  <div
-                    className="col-12 col-md-6 col-lg-4"
+      {election && <StatusBadge election={election} />}
+      {error && <Alert tone="error" title="Couldn't load candidates" onRetry={reload}>{error}</Alert>}
+
+      {loading && !data ? (
+        <Skeleton variant="card" rows={3} />
+      ) : candidates.length === 0 && !error ? (
+        <div className="vg-card">
+          <EmptyState title="No candidates yet" hint="Candidates will appear here once the election office adds them." />
+        </div>
+      ) : (
+        POSITIONS.map((position) => {
+          const list = candidates.filter((candidate) => candidate.position === position);
+          if (list.length === 0) return null;
+          return (
+            <section key={position} aria-labelledby={`pos-${position}`}>
+              <h2 id={`pos-${position}`} style={{ marginBottom: 16 }}>
+                {position}
+              </h2>
+              <div className="vg-grid">
+                {list.map((candidate) => (
+                  <Link
                     key={candidate.id}
+                    to={`/voter/elections/${electionId}/candidates/${candidate.id}`}
+                    className="vg-candidate vg-col-4"
+                    style={{ color: "inherit" }}
                   >
-                    <div className="card border-0 shadow-sm h-100 overflow-hidden">
-                      <div
-                        className="text-center pt-4 pb-3"
-                        style={{ background: "#eaf0f8" }}
-                      >
-                        {imageUrl ? (
-                          <img
-                            src={imageUrl}
-                            alt={candidate.fullName}
-                            className="rounded-circle border border-3 border-white shadow-sm"
-                            style={{
-                              width: 145,
-                              height: 145,
-                              objectFit: "cover"
-                            }}
-                          />
-                        ) : (
-                          <div
-                            className="rounded-circle mx-auto d-flex align-items-center justify-content-center border border-3 border-white shadow-sm"
-                            style={{
-                              width: 145,
-                              height: 145,
-                              background: "#142f52",
-                              color: "white",
-                              fontSize: 48,
-                              fontWeight: "bold"
-                            }}
-                          >
-                            {candidate.fullName.charAt(0).toUpperCase()}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="card-body p-4 d-flex flex-column">
-                        <span className="text-muted small mb-2">
-                          Candidate #{index + 1}
-                        </span>
-
-                        <h5 className="fw-bold">
-                          {candidate.fullName}
-                        </h5>
-
-                        <p className="text-muted flex-grow-1">
-                          {candidate.manifesto
-                            ? candidate.manifesto.length > 140
-                              ? `${candidate.manifesto.slice(0, 140)}...`
-                              : candidate.manifesto
-                            : "No manifesto available."}
-                        </p>
-
-                        <div className="d-grid gap-2 mt-3">
-                          <button
-                            className="btn btn-outline-primary"
-                            onClick={() =>
-                              navigate(
-                                `/voter/elections/${electionId}/candidates/${candidate.id}`
-                              )
-                            }
-                          >
-                            View Candidate Details
-                          </button>
-
-                          <button
-                            className="btn btn-primary"
-                            onClick={() =>
-                              navigate(
-                                `/voter/elections/${electionId}/vote`,
-                                {
-                                  state: {
-                                    candidateId: candidate.id,
-                                    candidateName: candidate.fullName
-                                  }
-                                }
-                              )
-                            }
-                          >
-                            Vote in This Election
-                          </button>
-                        </div>
+                    <div className="vg-candidate-top">
+                      <Avatar name={candidate.fullName} imageUrl={candidate.imageUrl} />
+                      <div>
+                        <div className="vg-candidate-name">{candidate.fullName}</div>
+                        <div className="vg-candidate-sub">{candidate.position}</div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="alert alert-info mt-4">
-              <strong>Important:</strong> You can cast only one vote
-              per election. Review your selection carefully.
-            </div>
-          </>
-        )}
-      </main>
+                    <p className="vg-candidate-manifesto">
+                      {candidate.manifesto?.trim() || "No manifesto published."}
+                    </p>
+                    <span style={{ color: "var(--action)", fontWeight: 600 }}>View profile</span>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          );
+        })
+      )}
     </div>
   );
 }

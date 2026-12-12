@@ -1,204 +1,208 @@
+import { useState } from "react";
+import { CheckCheck, Check } from "lucide-react";
 
-import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import api from "../services/api";
+import { announceNotificationsChanged } from "../components/layout/shell-events";
+import Alert from "../components/ui/Alert";
+import Button from "../components/ui/Button";
+import EmptyState from "../components/ui/EmptyState";
+import PageHeader from "../components/ui/PageHeader";
+import Skeleton from "../components/ui/Skeleton";
+import { useToast } from "../components/ui/toast-context";
+import StatusBadge from "../components/vms/StatusBadge";
+import { useAsync } from "../hooks/useAsync";
+import api, { getErrorMessage } from "../services/api";
+import type { AppNotification, NotificationType } from "../types/api";
+import { formatDateTime, formatNumber, formatRelative, type BadgeTone } from "../utils/format";
 
-interface NotificationItem {
-  id: string;
-  title: string;
-  message: string;
-  type: string;
-  isRead: boolean;
-  createdAt: string;
+interface NotificationsData {
+  unreadCount: number;
+  notifications: AppNotification[];
 }
 
+type Filter = "all" | "unread";
+
+const typeMeta: Record<NotificationType, { label: string; tone: BadgeTone }> = {
+  vote_confirmation: { label: "Ballot recorded", tone: "active" },
+  results_published: { label: "Results published", tone: "closed" },
+  announcement: { label: "Announcement", tone: "scheduled" },
+  election: { label: "Election", tone: "scheduled" },
+  reminder: { label: "Reminder", tone: "pending" },
+  important: { label: "Important", tone: "closed" },
+};
+
 function Notifications() {
-  const navigate = useNavigate();
+  const toast = useToast();
+  const [filter, setFilter] = useState<Filter>("all");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
 
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  const fetchNotifications = useCallback(async () => {
-    try {
-      setError("");
-
-      const response = await api.get("/notifications");
-
-      setNotifications(
-        response.data.data?.notifications || []
-      );
-
-      setUnreadCount(
-        response.data.data?.unreadCount || 0
-      );
-    } catch (err: unknown) {
-      const error = err as {
-        response?: { data?: { message?: string } };
+  const { data, loading, error, reload } = useAsync<NotificationsData>(
+    async (signal) => {
+      const response = await api.get("/notifications", { signal });
+      const payload = response.data?.data ?? {};
+      return {
+        unreadCount: Number(payload.unreadCount ?? 0),
+        notifications: Array.isArray(payload.notifications) ? payload.notifications : [],
       };
-
-      setError(
-        error.response?.data?.message ||
-        "Unable to load notifications."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchNotifications();
-  }, [fetchNotifications]);
+    },
+    [],
+    "Unable to load notifications."
+  );
 
   const markRead = async (id: string) => {
+    setBusyId(id);
     try {
       await api.patch(`/notifications/${id}/read`);
-
-      setNotifications((previous) =>
-        previous.map((item) =>
-          item.id === id
-            ? { ...item, isRead: true }
-            : item
-        )
-      );
-
-      setUnreadCount((previous) => Math.max(0, previous - 1));
-    } catch {
-      setError("Unable to mark notification as read.");
+      announceNotificationsChanged();
+      reload();
+    } catch (err: unknown) {
+      toast.notify("error", getErrorMessage(err, "Unable to mark the notification as read."));
+    } finally {
+      setBusyId(null);
     }
   };
 
   const markAllRead = async () => {
+    setMarkingAll(true);
     try {
       await api.patch("/notifications/read-all");
-
-      setNotifications((previous) =>
-        previous.map((item) => ({
-          ...item,
-          isRead: true
-        }))
-      );
-
-      setUnreadCount(0);
-    } catch {
-      setError("Unable to update notifications.");
+      toast.notify("success", "All notifications marked as read.");
+      announceNotificationsChanged();
+      reload();
+    } catch (err: unknown) {
+      toast.notify("error", getErrorMessage(err, "Unable to update notifications."));
+    } finally {
+      setMarkingAll(false);
     }
   };
 
-  return (
-    <div className="min-vh-100 bg-light">
-      <nav
-        className="navbar navbar-dark px-3 px-md-4 py-3"
-        style={{ background: "#142f52" }}
-      >
-        <span className="navbar-brand fw-bold">
-          University Voting System
-        </span>
+  const unreadCount = data?.unreadCount ?? 0;
 
-        <button
-          className="btn btn-outline-light btn-sm"
-          onClick={() => navigate("/dashboard")}
+  const header = (
+    <PageHeader
+      title="Notifications"
+      description="Election announcements and confirmations for your account."
+      actions={
+        <Button
+          variant="secondary"
+          icon={<CheckCheck size={20} strokeWidth={1.5} aria-hidden="true" />}
+          loading={markingAll}
+          disabled={unreadCount === 0}
+          onClick={markAllRead}
         >
-          Dashboard
-        </button>
-      </nav>
+          Mark all as read
+        </Button>
+      }
+    />
+  );
 
-      <main className="container py-4 py-md-5">
-        <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-          <div>
-            <h2 className="fw-bold mb-1">Notifications</h2>
-            <p className="text-muted mb-0">
-              Stay updated with university election announcements.
-            </p>
+  if (loading && !data) {
+    return (
+      <>
+        {header}
+        <Skeleton rows={5} />
+      </>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <>
+        {header}
+        <Alert tone="error" title="Notifications unavailable" onRetry={reload}>
+          {error}
+        </Alert>
+      </>
+    );
+  }
+
+  const all = data?.notifications ?? [];
+  const visible = filter === "unread" ? all.filter((item) => !item.isRead) : all;
+
+  return (
+    <div className="vg-stack">
+      {header}
+
+      {error && (
+        <Alert tone="error" title="Could not refresh notifications" onRetry={reload}>
+          {error}
+        </Alert>
+      )}
+
+      <section className="vg-card" aria-label="Notification list">
+        <div className="vg-card-body" style={{ paddingBottom: 0 }}>
+          <div className="vg-tabs" role="tablist" aria-label="Filter notifications">
+            <button
+              type="button"
+              role="tab"
+              className="vg-tab"
+              aria-selected={filter === "all"}
+              onClick={() => setFilter("all")}
+            >
+              All ({formatNumber(all.length)})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="vg-tab"
+              aria-selected={filter === "unread"}
+              onClick={() => setFilter("unread")}
+            >
+              Unread ({formatNumber(unreadCount)})
+            </button>
           </div>
-
-          <button
-            className="btn btn-outline-primary"
-            disabled={unreadCount === 0}
-            onClick={markAllRead}
-          >
-            Mark all as read
-          </button>
         </div>
 
-        <div className="card border-0 shadow-sm p-3 mb-4">
-          <div className="d-flex justify-content-between">
-            <span className="fw-semibold">Unread notifications</span>
-            <span className="badge bg-primary">
-              {unreadCount}
-            </span>
-          </div>
-        </div>
-
-        {error && (
-          <div className="alert alert-danger">{error}</div>
-        )}
-
-        {loading ? (
-          <div className="text-center py-5">
-            <div className="spinner-border text-primary" />
-            <p className="mt-2">Loading notifications...</p>
-          </div>
-        ) : notifications.length === 0 ? (
-          <div className="card border-0 shadow-sm text-center p-5">
-            <h5>No notifications yet</h5>
-            <p className="text-muted mb-0">
-              University announcements will appear here.
-            </p>
-          </div>
+        {visible.length === 0 ? (
+          filter === "unread" ? (
+            <EmptyState title="You're all caught up" hint="You have no unread notifications." />
+          ) : (
+            <EmptyState title="No notifications yet" hint="Announcements and confirmations will appear here." />
+          )
         ) : (
-          <div className="d-flex flex-column gap-3">
-            {notifications.map((item) => (
-              <div
-                className="card border-0 shadow-sm"
-                key={item.id}
-              >
-                <div className="card-body p-3 p-md-4">
-                  <div className="d-flex justify-content-between gap-3">
-                    <div className="flex-grow-1">
-                      <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
-                        <h5 className="fw-bold mb-0">
-                          {item.title}
-                        </h5>
-
-                        {!item.isRead && (
-                          <span className="badge bg-primary">
-                            New
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-muted mb-2">
-                        {item.message}
-                      </p>
-
-                      <div className="d-flex flex-wrap gap-2 align-items-center">
-                        <span className="badge bg-light text-dark">
-                          {item.type}
-                        </span>
-
-                        <small className="text-muted">
-                          {new Date(item.createdAt).toLocaleString()}
-                        </small>
-                      </div>
+          <div role="tabpanel">
+            {visible.map((item) => {
+              const meta = typeMeta[item.type] ?? { label: item.type, tone: "neutral" as const };
+              return (
+                <article key={item.id} className="vg-notif" data-unread={!item.isRead}>
+                  <span
+                    className="vg-notif-dot"
+                    aria-hidden="true"
+                    style={item.isRead ? { visibility: "hidden" } : undefined}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="vg-row" style={{ gap: 8 }}>
+                      <h2 className="vg-notif-title">{item.title}</h2>
+                      <StatusBadge tone={meta.tone} label={meta.label} plain />
+                      {!item.isRead && <span className="vg-sr-only">Unread</span>}
                     </div>
-
-                    {!item.isRead && (
-                      <button
-                        className="btn btn-outline-primary btn-sm align-self-start"
-                        onClick={() => markRead(item.id)}
-                      >
-                        Mark read
-                      </button>
-                    )}
+                    <p style={{ marginTop: 4, overflowWrap: "anywhere" }}>{item.message}</p>
+                    <time
+                      className="vg-notif-time"
+                      dateTime={item.createdAt}
+                      title={formatDateTime(item.createdAt)}
+                    >
+                      {formatRelative(item.createdAt)}
+                    </time>
                   </div>
-                </div>
-              </div>
-            ))}
+                  {!item.isRead && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Check size={20} strokeWidth={1.5} aria-hidden="true" />}
+                      loading={busyId === item.id}
+                      disabled={markingAll}
+                      onClick={() => markRead(item.id)}
+                    >
+                      Mark read
+                    </Button>
+                  )}
+                </article>
+              );
+            })}
           </div>
         )}
-      </main>
+      </section>
     </div>
   );
 }

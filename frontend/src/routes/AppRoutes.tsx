@@ -1,6 +1,6 @@
-
-import AdminResults from "../pages/admin/AdminResults";
 import { Routes, Route, Navigate } from "react-router-dom";
+
+import AppShell from "../components/layout/AppShell";
 
 // Authentication
 import Login from "../pages/Login";
@@ -15,11 +15,13 @@ import ElectionManagement from "../pages/admin/ElectionManagement";
 import CandidateManagement from "../pages/admin/CandidateManagement";
 import VoterManagement from "../pages/admin/VoterManagement";
 import AdminReports from "../pages/admin/AdminReports";
+import AdminResults from "../pages/admin/AdminResults";
 import AnnouncementManagement from "../pages/admin/AnnouncementManagement";
 
 // Voter Pages
 import StudentLogin from "../pages/voter/StudentLogin";
 import AvailableElections from "../pages/voter/AvailableElections";
+import ElectionDirectory from "../pages/voter/ElectionDirectory";
 import CandidateListing from "../pages/voter/CandidateListing";
 import CandidateDetails from "../pages/voter/CandidateDetails";
 import VotingPage from "../pages/voter/VotingPage";
@@ -36,129 +38,50 @@ import ProtectedRoute from "./ProtectedRoute";
 function AppRoutes() {
   return (
     <Routes>
-      {/* Default Route */}
-      <Route
-        path="/"
-        element={<Navigate to="/student-login" replace />}
-      />
+      <Route path="/" element={<Navigate to="/student-login" replace />} />
 
-      {/* Authentication Routes */}
-      <Route
-        path="/admin-login"
-        element={<Login role="admin" />}
-      />
+      {/* Authentication */}
+      <Route path="/admin-login" element={<Login role="admin" />} />
+      <Route path="/voter-login" element={<Navigate to="/student-login" replace />} />
+      <Route path="/student-login" element={<StudentLogin />} />
+      <Route path="/login" element={<Navigate to="/student-login" replace />} />
+      <Route path="/register" element={<Register />} />
 
-      <Route
-        path="/voter-login"
-        element={<Login role="voter" />}
-      />
+      {/* Authenticated application (shared shell) */}
+      <Route element={<ProtectedRoute allowedRoles={["admin", "voter"]} />}>
+        <Route element={<AppShell />}>
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/notifications" element={<Notifications />} />
 
-      <Route
-        path="/student-login"
-        element={<StudentLogin />}
-      />
+          {/* Admin */}
+          <Route element={<ProtectedRoute allowedRoles={["admin"]} />}>
+            <Route path="/admin/elections" element={<ElectionManagement />} />
+            <Route path="/admin/candidates" element={<CandidateManagement />} />
+            <Route path="/admin/students" element={<StudentManagement />} />
+            <Route path="/admin/voters" element={<VoterManagement />} />
+            <Route path="/admin/results" element={<AdminResults />} />
+            <Route path="/admin/reports" element={<AdminReports />} />
+            <Route path="/admin/announcements" element={<AnnouncementManagement />} />
+          </Route>
 
-      <Route
-        path="/login"
-        element={<Navigate to="/student-login" replace />}
-      />
-
-      <Route
-        path="/register"
-        element={<Register />}
-      />
-
-      {/* ADMIN PROTECTED ROUTES */}
-      <Route element={<ProtectedRoute allowedRoles={["admin"]} />}>
-        <Route
-          path="/admin/students"
-          element={<StudentManagement />}
-        />
-<Route
-  path="/admin/results"
-  element={<AdminResults />}
-/>
-        <Route
-          path="/admin/elections"
-          element={<ElectionManagement />}
-        />
-
-        <Route
-          path="/admin/candidates"
-          element={<CandidateManagement />}
-        />
-
-        <Route
-          path="/admin/voters"
-          element={<VoterManagement />}
-        />
-
-        <Route
-          path="/admin/reports"
-          element={<AdminReports />}
-        />
-
-        <Route
-          path="/admin/announcements"
-          element={<AnnouncementManagement />}
-        />
+          {/* Voter */}
+          <Route element={<ProtectedRoute allowedRoles={["voter"]} />}>
+            <Route path="/voter/elections" element={<AvailableElections />} />
+            <Route path="/voter/candidates" element={<ElectionDirectory target="candidates" />} />
+            <Route path="/voter/results" element={<ElectionDirectory target="results" />} />
+            <Route path="/voter/history" element={<VotingHistory />} />
+            <Route path="/voter/elections/:electionId/candidates" element={<CandidateListing />} />
+            <Route
+              path="/voter/elections/:electionId/candidates/:candidateId"
+              element={<CandidateDetails />}
+            />
+            <Route path="/voter/elections/:electionId/vote" element={<VotingPage />} />
+            <Route path="/voter/elections/:electionId/results" element={<ElectionResults />} />
+          </Route>
+        </Route>
       </Route>
 
-      {/* STUDENT / VOTER PROTECTED ROUTES */}
-      <Route element={<ProtectedRoute allowedRoles={["voter"]} />}>
-        <Route
-          path="/voter/elections"
-          element={<AvailableElections />}
-        />
-
-        <Route
-          path="/voter/elections/:electionId/candidates"
-          element={<CandidateListing />}
-        />
-
-        <Route
-          path="/voter/elections/:electionId/candidates/:candidateId"
-          element={<CandidateDetails />}
-        />
-
-        <Route
-          path="/voter/elections/:electionId/vote"
-          element={<VotingPage />}
-        />
-
-        <Route
-          path="/voter/history"
-          element={<VotingHistory />}
-        />
-
-        <Route
-          path="/voter/elections/:electionId/results"
-          element={<ElectionResults />}
-        />
-
-        <Route
-          path="/notifications"
-          element={<Notifications />}
-        />
-      </Route>
-
-      {/* SHARED DASHBOARD */}
-      <Route
-        element={
-          <ProtectedRoute allowedRoles={["admin", "voter"]} />
-        }
-      >
-        <Route
-          path="/dashboard"
-          element={<Dashboard />}
-        />
-      </Route>
-
-      {/* NOT FOUND */}
-      <Route
-        path="*"
-        element={<NotFound />}
-      />
+      <Route path="*" element={<NotFound />} />
     </Routes>
   );
 }

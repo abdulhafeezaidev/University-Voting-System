@@ -19,6 +19,9 @@ export class VoteParticipation {
   @Column({ type: "uuid" })
   electionId!: string;
 
+  @Column({ type: "varchar", length: 64, nullable: true })
+  receiptHash!: string | null;
+
   @CreateDateColumn()
   participatedAt!: Date;
 }

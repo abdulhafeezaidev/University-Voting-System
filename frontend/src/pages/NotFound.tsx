@@ -1,15 +1,24 @@
 import { Link } from "react-router-dom";
+import { Compass } from "lucide-react";
+
+import EmptyState from "../components/ui/EmptyState";
 
 function NotFound() {
   return (
-    <div className="container text-center py-5">
-      <h1>404</h1>
-      <h3>Page Not Found</h3>
-
-      <Link to="/login" className="btn btn-primary mt-3">
-        Go to Login
-      </Link>
-    </div>
+    <main id="main" style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 16 }}>
+      <div className="vg-card" style={{ maxWidth: 480, width: "100%" }}>
+        <EmptyState
+          icon={<Compass size={40} strokeWidth={1.5} aria-hidden="true" />}
+          title="Page not found"
+          hint="The page you're looking for doesn't exist or has moved."
+          action={
+            <Link to="/dashboard" className="vg-btn vg-mt-2">
+              Go to dashboard
+            </Link>
+          }
+        />
+      </div>
+    </main>
   );
 }
 

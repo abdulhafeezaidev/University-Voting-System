@@ -3,13 +3,25 @@ import path from "path";
 import fs from "fs";
 import { randomUUID } from "crypto";
 
-const uploadDirectory = path.resolve(
-  process.cwd(),
-  "uploads",
-  "candidates"
-);
+import os from "os";
 
-fs.mkdirSync(uploadDirectory, { recursive: true });
+const resolveUploadDirectory = () => {
+  const preferred =
+    process.env.VERCEL === "1"
+      ? path.join(os.tmpdir(), "uploads", "candidates")
+      : path.resolve(process.cwd(), "uploads", "candidates");
+
+  try {
+    fs.mkdirSync(preferred, { recursive: true });
+    return preferred;
+  } catch {
+    const fallback = path.join(os.tmpdir(), "uploads", "candidates");
+    fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
+};
+
+const uploadDirectory = resolveUploadDirectory();
 
 const allowedTypes: Record<string, string> = {
   ".jpg": "image/jpeg",

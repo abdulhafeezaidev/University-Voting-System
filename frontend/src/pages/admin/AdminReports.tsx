@@ -1,266 +1,314 @@
+import { Download, RefreshCw } from "lucide-react";
 
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import Alert from "../../components/ui/Alert";
+import Button from "../../components/ui/Button";
+import EmptyState from "../../components/ui/EmptyState";
+import PageHeader from "../../components/ui/PageHeader";
+import ProgressBar from "../../components/ui/ProgressBar";
+import Skeleton from "../../components/ui/Skeleton";
+import { useToast } from "../../components/ui/toast-context";
+import StatusBadge from "../../components/vms/StatusBadge";
+import { useAsync } from "../../hooks/useAsync";
 import api from "../../services/api";
+import type { Election, ReportElectionRow, ReportSummary } from "../../types/api";
+import { downloadTextFile, formatNumber, formatPercent } from "../../utils/format";
+
+interface ClassRow {
+  className: string;
+  totalStudents: number;
+}
+
+interface SectionRow {
+  className: string;
+  section: string;
+  totalStudents: number;
+}
+
+interface ElectionReportRow extends ReportElectionRow {
+  electionId?: string;
+  targetClass?: string | null;
+  targetSection?: string | null;
+  totalCandidates?: number;
+}
 
 interface ReportData {
-  summary: {
-    totalStudents: number;
-    approvedVoters: number;
-    totalElections: number;
-    totalCandidates: number;
-    totalVotes: number;
-    activeElections: number;
-    completedElections: number;
-    upcomingElections: number;
-  };
-  classWise: {
-    className: string;
-    totalStudents: number;
-  }[];
-  sectionWise: {
-    className: string;
-    section: string;
-    totalStudents: number;
-  }[];
-  elections: {
-    electionId: string;
-    title: string;
-    status: string;
-    targetClass: string | null;
-    targetSection: string | null;
-    totalVotes: number;
-    totalCandidates: number;
-  }[];
+  summary: ReportSummary;
+  classWise: ClassRow[];
+  sectionWise: SectionRow[];
+  elections: ElectionReportRow[];
+}
+
+/** RFC 4180 escaping, plus neutralising spreadsheet formula injection. */
+function csvCell(value: string | number | boolean | null | undefined): string {
+  let text = value === null || value === undefined ? "" : String(value);
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function buildElectionsCsv(rows: ElectionReportRow[]): string {
+  const header = [
+    "Election",
+    "Status",
+    "Eligible voters",
+    "Voters participated",
+    "Ballots cast",
+    "Turnout %",
+    "Results",
+  ];
+  const lines = rows.map((row) =>
+    [
+      row.title,
+      row.status ?? "",
+      row.eligibleVoters,
+      row.totalVotersParticipated,
+      row.totalBallotsCast,
+      (row.turnoutPercentage ?? 0).toFixed(1),
+      row.resultsPublished ? "Published" : "Sealed",
+    ]
+      .map(csvCell)
+      .join(",")
+  );
+  return [header.map(csvCell).join(","), ...lines].join("\r\n");
 }
 
 function AdminReports() {
-  const navigate = useNavigate();
+  const toast = useToast();
+  const { data, loading, error, reload } = useAsync<ReportData>(
+    async (signal) => {
+      const response = await api.get("/reports", { signal });
+      return response.data.data as ReportData;
+    },
+    [],
+    "Unable to load reports."
+  );
 
-  const [report, setReport] = useState<ReportData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const fetchReports = async () => {
-      try {
-        const response = await api.get("/reports");
-        setReport(response.data.data);
-      } catch (err: unknown) {
-        const error = err as {
-          response?: { data?: { message?: string } };
-        };
-        setError(
-          error.response?.data?.message ||
-          "Unable to load reports."
-        );
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchReports();
-  }, []);
-
-  const summary = report?.summary;
-
-  const statistics = [
-    { title: "Total Students", value: summary?.totalStudents ?? 0 },
-    { title: "Approved Voters", value: summary?.approvedVoters ?? 0 },
-    { title: "Total Elections", value: summary?.totalElections ?? 0 },
-    { title: "Total Candidates", value: summary?.totalCandidates ?? 0 },
-    { title: "Total Votes", value: summary?.totalVotes ?? 0 },
-    { title: "Active Elections", value: summary?.activeElections ?? 0 },
-    { title: "Completed Elections", value: summary?.completedElections ?? 0 },
-    { title: "Upcoming Elections", value: summary?.upcomingElections ?? 0 }
-  ];
-
-  const exportCSV = () => {
-    if (!report) return;
-
-    const rows = [
-      ["Election", "Status", "Class", "Section", "Candidates", "Votes"],
-      ...report.elections.map((e) => [
-        e.title,
-        e.status,
-        e.targetClass || "All",
-        e.targetSection || "All",
-        String(e.totalCandidates),
-        String(e.totalVotes)
-      ])
-    ];
-
-    const csv = rows
-      .map((row) =>
-        row.map((cell) =>
-          `"${String(cell).replace(/"/g, '""')}"`
-        ).join(",")
-      ).join("\n");
-
-    const blob = new Blob([csv], {
-      type: "text/csv;charset=utf-8;"
-    });
-
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "university-election-reports.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+  const handleExport = () => {
+    if (!data || data.elections.length === 0) {
+      toast.notify("warning", "There are no elections to export.");
+      return;
+    }
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`voteguard-election-report-${stamp}.csv`, buildElectionsCsv(data.elections), "text/csv");
+    toast.notify("success", "Election report exported.");
   };
 
+  const actions = (
+    <>
+      <Button
+        variant="secondary"
+        icon={<RefreshCw size={20} strokeWidth={1.5} aria-hidden="true" />}
+        onClick={reload}
+        disabled={loading}
+      >
+        Refresh
+      </Button>
+      <Button
+        icon={<Download size={20} strokeWidth={1.5} aria-hidden="true" />}
+        onClick={handleExport}
+        disabled={loading || !data || data.elections.length === 0}
+      >
+        Export CSV
+      </Button>
+    </>
+  );
+
+  const header = (
+    <PageHeader
+      title="Reports"
+      description="Participation and turnout across elections, classes and sections."
+      actions={actions}
+    />
+  );
+
+  if (loading && !data) {
+    return (
+      <>
+        {header}
+        <Skeleton variant="card" rows={3} />
+        <Skeleton rows={6} />
+      </>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <>
+        {header}
+        <Alert tone="error" title="Reports unavailable" onRetry={reload}>
+          {error}
+        </Alert>
+      </>
+    );
+  }
+
+  if (!data) return header;
+
+  const { summary, classWise, sectionWise, elections } = data;
+  const ballots = summary.totalBallotsCast ?? summary.totalVotes ?? 0;
+
+  const kpis: { label: string; value: number; sub?: string }[] = [
+    { label: "Total students", value: summary.totalStudents, sub: `${formatNumber(summary.approvedVoters)} approved voters` },
+    {
+      label: "Elections",
+      value: summary.totalElections,
+      sub: `${formatNumber(summary.activeElections)} active · ${formatNumber(summary.upcomingElections)} scheduled · ${formatNumber(summary.completedElections)} completed`,
+    },
+    { label: "Candidates", value: summary.totalCandidates },
+    { label: "Voters participated", value: summary.totalVotersParticipated },
+    { label: "Ballots cast", value: ballots },
+    ...(summary.publishedElections !== undefined
+      ? [{ label: "Results published", value: summary.publishedElections }]
+      : []),
+  ];
+
   return (
-    <div className="min-vh-100 bg-light">
-      <nav className="navbar navbar-dark px-3 px-md-4 py-3"
-        style={{ background: "#142f52" }}>
-        <span className="navbar-brand fw-bold">
-          University Voting System
-        </span>
-        <button className="btn btn-outline-light btn-sm"
-          onClick={() => navigate("/dashboard")}>
-          Dashboard
-        </button>
-      </nav>
+    <div className="vg-stack">
+      {header}
 
-      <main className="container-fluid px-3 px-md-5 py-4">
-        <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-          <div>
-            <h2 className="fw-bold mb-1">Admin Reports</h2>
-            <p className="text-muted mb-0">
-              University election statistics and analytics
-            </p>
+      {error && (
+        <Alert tone="error" title="Could not refresh reports" onRetry={reload}>
+          {error}
+        </Alert>
+      )}
+
+      <section aria-label="Summary" className="vg-grid">
+        {kpis.map((kpi) => (
+          <div key={kpi.label} className="vg-card vg-kpi vg-col-4">
+            <span className="vg-kpi-label">{kpi.label}</span>
+            <span className="vg-kpi-value">{formatNumber(kpi.value)}</span>
+            {kpi.sub && <span className="vg-kpi-sub">{kpi.sub}</span>}
           </div>
+        ))}
+      </section>
 
-          <button
-            className="btn btn-primary"
-            disabled={!report}
-            onClick={exportCSV}
-          >
-            Download CSV Report
-          </button>
+      <section className="vg-card" aria-labelledby="report-turnout">
+        <div className="vg-card-head">
+          <h2 id="report-turnout">Turnout by election</h2>
         </div>
-
-        {loading ? (
-          <div className="text-center py-5">
-            <div className="spinner-border text-primary" />
-            <p className="mt-2">Loading reports...</p>
-          </div>
-        ) : error ? (
-          <div className="alert alert-danger">{error}</div>
-        ) : report ? (
-          <>
-            <div className="row g-3 mb-4">
-              {statistics.map((item) => (
-                <div className="col-12 col-sm-6 col-xl-3"
-                  key={item.title}>
-                  <div className="card border-0 shadow-sm h-100 p-4">
-                    <p className="text-muted mb-2">{item.title}</p>
-                    <h2 className="fw-bold mb-0">
-                      {item.value.toLocaleString()}
-                    </h2>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="row g-4">
-              <div className="col-12 col-xl-6">
-                <div className="card border-0 shadow-sm p-4 h-100">
-                  <h5 className="fw-bold mb-3">Class-wise Students</h5>
-                  {report.classWise.length === 0 ? (
-                    <p className="text-muted">No class data available.</p>
-                  ) : report.classWise.map((item) => (
-                    <div key={item.className} className="mb-3">
-                      <div className="d-flex justify-content-between">
-                        <strong>{item.className}</strong>
-                        <span>{item.totalStudents} students</span>
-                      </div>
-                      <div className="progress mt-2" style={{ height: 9 }}>
-                        <div
-                          className="progress-bar"
-                          style={{
-                            width: `${
-                              (item.totalStudents /
-                                Math.max(...report.classWise.map(
-                                  (x) => x.totalStudents
-                                ), 1)) * 100
-                            }%`
-                          }}
+        {elections.length === 0 ? (
+          <EmptyState title="No elections yet" hint="Turnout figures appear once an election is created." />
+        ) : (
+          <div className="vg-table-wrap">
+            <table className="vg-table">
+              <thead>
+                <tr>
+                  <th scope="col">Election</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" className="num">Eligible</th>
+                  <th scope="col" className="num">Participated</th>
+                  <th scope="col" className="num">Ballots</th>
+                  <th scope="col" style={{ minWidth: 180 }}>Turnout</th>
+                  <th scope="col">Results</th>
+                </tr>
+              </thead>
+              <tbody>
+                {elections.map((row, index) => {
+                  const turnout = row.turnoutPercentage ?? 0;
+                  return (
+                    <tr key={row.id ?? row.electionId ?? index}>
+                      <td>
+                        {row.title}
+                        {(row.targetClass || row.targetSection) && (
+                          <span className="vg-cell-sub">
+                            {[row.targetClass, row.targetSection].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        {row.status ? (
+                          <StatusBadge
+                            election={{
+                              status: row.status as Election["status"],
+                              resultsPublished: Boolean(row.resultsPublished),
+                            }}
+                          />
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="num">{formatNumber(row.eligibleVoters)}</td>
+                      <td className="num">{formatNumber(row.totalVotersParticipated)}</td>
+                      <td className="num">{formatNumber(row.totalBallotsCast)}</td>
+                      <td>
+                        <div className="vg-stack" style={{ gap: 4 }}>
+                          <span style={{ fontVariantNumeric: "tabular-nums" }}>{formatPercent(turnout)}</span>
+                          <ProgressBar value={turnout} label={`Turnout for ${row.title}`} thin />
+                        </div>
+                      </td>
+                      <td>
+                        <StatusBadge
+                          tone={row.resultsPublished ? "active" : "pending"}
+                          label={row.resultsPublished ? "Published" : "Sealed"}
                         />
-                      </div>
-                    </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <div className="vg-grid">
+        <section className="vg-card vg-col-6" aria-labelledby="report-class">
+          <div className="vg-card-head">
+            <h2 id="report-class">Students by class</h2>
+          </div>
+          {classWise.length === 0 ? (
+            <EmptyState title="No class data" hint="Add students to see class breakdowns." />
+          ) : (
+            <div className="vg-table-wrap">
+              <table className="vg-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Class</th>
+                    <th scope="col" className="num">Students</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {classWise.map((item) => (
+                    <tr key={item.className}>
+                      <td>{item.className}</td>
+                      <td className="num">{formatNumber(item.totalStudents)}</td>
+                    </tr>
                   ))}
-                </div>
-              </div>
-
-              <div className="col-12 col-xl-6">
-                <div className="card border-0 shadow-sm p-4 h-100">
-                  <h5 className="fw-bold mb-3">Section-wise Students</h5>
-                  <div className="table-responsive">
-                    <table className="table table-hover align-middle">
-                      <thead>
-                        <tr>
-                          <th>Class</th>
-                          <th>Section</th>
-                          <th>Students</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {report.sectionWise.map((item, index) => (
-                          <tr key={`${item.className}-${item.section}-${index}`}>
-                            <td>{item.className}</td>
-                            <td>{item.section || "N/A"}</td>
-                            <td>{item.totalStudents}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-
-              <div className="col-12">
-                <div className="card border-0 shadow-sm p-4">
-                  <h5 className="fw-bold mb-3">Election-wise Reports</h5>
-                  <div className="table-responsive">
-                    <table className="table table-hover align-middle">
-                      <thead>
-                        <tr>
-                          <th>Election</th>
-                          <th>Status</th>
-                          <th>Class</th>
-                          <th>Section</th>
-                          <th>Candidates</th>
-                          <th>Votes</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {report.elections.map((election) => (
-                          <tr key={election.electionId}>
-                            <td className="fw-semibold">{election.title}</td>
-                            <td>
-                              <span className="badge bg-primary">
-                                {election.status}
-                              </span>
-                            </td>
-                            <td>{election.targetClass || "All"}</td>
-                            <td>{election.targetSection || "All"}</td>
-                            <td>{election.totalCandidates}</td>
-                            <td>{election.totalVotes}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  {report.elections.length === 0 && (
-                    <p className="text-muted mb-0">No elections available.</p>
-                  )}
-                </div>
-              </div>
+                </tbody>
+              </table>
             </div>
-          </>
-        ) : null}
-      </main>
+          )}
+        </section>
+
+        <section className="vg-card vg-col-6" aria-labelledby="report-section">
+          <div className="vg-card-head">
+            <h2 id="report-section">Students by section</h2>
+          </div>
+          {sectionWise.length === 0 ? (
+            <EmptyState title="No section data" hint="Add students to see section breakdowns." />
+          ) : (
+            <div className="vg-table-wrap">
+              <table className="vg-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Class</th>
+                    <th scope="col">Section</th>
+                    <th scope="col" className="num">Students</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sectionWise.map((item) => (
+                    <tr key={`${item.className}-${item.section}`}>
+                      <td>{item.className}</td>
+                      <td>{item.section || "—"}</td>
+                      <td className="num">{formatNumber(item.totalStudents)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

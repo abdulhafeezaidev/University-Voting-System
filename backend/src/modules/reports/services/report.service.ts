@@ -1,25 +1,37 @@
-
 import { AppDataSource } from "../../../infra/database/data-source";
+import { CACHE_KEYS, cacheService } from "../../../infra/cache/redis";
 import { User } from "../../users/entities/User";
 import { Election } from "../../elections/entities/Election";
 import { Candidate } from "../../candidates/entities/Candidate";
 import { Ballot } from "../../votes/entities/Ballot";
+import { VoteParticipation } from "../../votes/entities/VoteParticipation";
+import { computeElectionTurnout } from "../../results/services/result.service";
 
 export const getAdminReports = async () => {
+  const cached = await cacheService.getJson<Record<string, unknown>>(
+    CACHE_KEYS.reportsAdmin
+  );
+  if (cached) {
+    return cached;
+  }
+
   const userRepo = AppDataSource.getRepository(User);
   const electionRepo = AppDataSource.getRepository(Election);
   const candidateRepo = AppDataSource.getRepository(Candidate);
   const ballotRepo = AppDataSource.getRepository(Ballot);
+  const participationRepo = AppDataSource.getRepository(VoteParticipation);
 
   const [
     totalStudents,
     approvedVoters,
     totalElections,
     totalCandidates,
-    totalVotes,
+    totalVotersParticipated,
+    totalBallotsCast,
     activeElections,
     completedElections,
     upcomingElections,
+    publishedElections,
     classData,
     sectionData,
     elections
@@ -28,12 +40,17 @@ export const getAdminReports = async () => {
     userRepo.count({ where: { role: "voter", isActive: true } }),
     electionRepo.count(),
     candidateRepo.count(),
+    participationRepo.count(),
     ballotRepo.count(),
     electionRepo.count({ where: { status: "active" } }),
     electionRepo.count({ where: { status: "completed" } }),
     electionRepo.count({ where: { status: "scheduled" } }),
+    electionRepo.count({
+      where: { status: "completed", resultsPublished: true }
+    }),
 
-    userRepo.createQueryBuilder("user")
+    userRepo
+      .createQueryBuilder("user")
       .select("user.className", "className")
       .addSelect("COUNT(user.id)", "totalStudents")
       .where("user.role = :role", { role: "voter" })
@@ -42,7 +59,8 @@ export const getAdminReports = async () => {
       .orderBy("user.className", "ASC")
       .getRawMany(),
 
-    userRepo.createQueryBuilder("user")
+    userRepo
+      .createQueryBuilder("user")
       .select("user.className", "className")
       .addSelect("user.section", "section")
       .addSelect("COUNT(user.id)", "totalStudents")
@@ -61,13 +79,14 @@ export const getAdminReports = async () => {
 
   const electionReports = await Promise.all(
     elections.map(async (election) => {
-      const [votes, candidates] = await Promise.all([
+      const [ballots, candidates, turnout] = await Promise.all([
         ballotRepo.count({
           where: { electionId: election.id }
         }),
         candidateRepo.count({
           where: { electionId: election.id }
-        })
+        }),
+        computeElectionTurnout(election)
       ]);
 
       return {
@@ -76,7 +95,13 @@ export const getAdminReports = async () => {
         status: election.status,
         targetClass: election.targetClass,
         targetSection: election.targetSection,
-        totalVotes: votes,
+        resultsPublished: Boolean(election.resultsPublished),
+        resultsPublishedAt: election.resultsPublishedAt ?? null,
+        eligibleVoters: turnout.eligibleVoters,
+        totalVotersParticipated: turnout.totalVotersParticipated,
+        totalBallotsCast: ballots,
+        totalVotes: ballots,
+        turnoutPercentage: turnout.turnoutPercentage,
         totalCandidates: candidates,
         createdAt: election.createdAt,
         startDate: election.startDate,
@@ -85,16 +110,19 @@ export const getAdminReports = async () => {
     })
   );
 
-  return {
+  const reportPayload = {
     summary: {
       totalStudents,
       approvedVoters,
       totalElections,
       totalCandidates,
-      totalVotes,
+      totalVotersParticipated,
+      totalBallotsCast,
+      totalVotes: totalBallotsCast,
       activeElections,
       completedElections,
-      upcomingElections
+      upcomingElections,
+      publishedElections
     },
     classWise: classData.map((item) => ({
       className: item.className,
@@ -107,4 +135,7 @@ export const getAdminReports = async () => {
     })),
     elections: electionReports
   };
+
+  await cacheService.setJson(CACHE_KEYS.reportsAdmin, reportPayload, 20);
+  return reportPayload;
 };

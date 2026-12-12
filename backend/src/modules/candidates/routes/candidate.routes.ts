@@ -1,9 +1,9 @@
-
 import { Router } from "express";
 
 import {
   create,
   getByElection,
+  getOne,
   update,
   remove
 } from "../controllers/candidate.controller";
@@ -17,30 +17,18 @@ const router = Router();
 router.use(authenticate);
 
 // Admin can add candidates
-router.post(
-  "/election/:electionId",
-  authorizeRoles("admin"),
-  create
-);
+router.post("/election/:electionId", authorizeRoles("admin"), create);
 
-// Admin and voter can view candidates
-router.get(
-  "/election/:electionId",
-  getByElection
-);
+// Admin and voter can view candidates by election
+router.get("/election/:electionId", getByElection);
+
+// Admin and voter can view a single candidate profile
+router.get("/:id", getOne);
 
 // Admin can update candidate
-router.patch(
-  "/:id",
-  authorizeRoles("admin"),
-  update
-);
+router.patch("/:id", authorizeRoles("admin"), update);
 
 // Admin can delete candidate
-router.delete(
-  "/:id",
-  authorizeRoles("admin"),
-  remove
-);
+router.delete("/:id", authorizeRoles("admin"), remove);
 
 export default router;

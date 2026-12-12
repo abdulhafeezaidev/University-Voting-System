@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 import { AppDataSource } from "../../../infra/database/data-source";
 import { User } from "../../users/entities/User";
 
-const userRepository = AppDataSource.getRepository(User);
+const getUserRepository = () => AppDataSource.getRepository(User);
 
 const createToken = (user: User) => {
   const secret = process.env.JWT_SECRET;
@@ -38,7 +38,7 @@ export const loginUser = async (
   email: string,
   password: string
 ) => {
-  const user = await userRepository.findOne({
+  const user = await getUserRepository().findOne({
     where: { email: email.toLowerCase() }
   });
 
@@ -72,7 +72,7 @@ export const loginStudent = async (
   rollNumber: string,
   accessCode: string
 ) => {
-  const user = await userRepository.findOne({
+  const user = await getUserRepository().findOne({
     where: {
       rollNumber: rollNumber.trim(),
       role: "voter",
@@ -96,5 +96,20 @@ export const loginStudent = async (
   return {
     user: formatUser(user),
     token: createToken(user)
+  };
+};
+
+export const getUserProfileById = async (userId: string) => {
+  const user = await getUserRepository().findOne({
+    where: { id: userId }
+  });
+
+  if (!user) {
+    return null;
+  }
+
+  return {
+    ...formatUser(user),
+    userId: user.id
   };
 };

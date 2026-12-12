@@ -1,107 +1,326 @@
-
 import { AppDataSource } from "../../../infra/database/data-source";
+import { CACHE_KEYS, cacheService } from "../../../infra/cache/redis";
 import { Election } from "../../elections/entities/Election";
-import { Candidate } from "../../candidates/entities/Candidate";
+import {
+  Candidate,
+  CANDIDATE_POSITIONS
+} from "../../candidates/entities/Candidate";
+import type { CandidatePosition } from "../../candidates/entities/Candidate";
 import { Ballot } from "../../votes/entities/Ballot";
+import { VoteParticipation } from "../../votes/entities/VoteParticipation";
+import { User } from "../../users/entities/User";
+import type { UserRole } from "../../users/entities/User";
 
-const buildElectionResult = async (
-  election: Election,
-  includeUnpublished: boolean
-) => {
-  const candidateRepository = AppDataSource.getRepository(Candidate);
-  const ballotRepository = AppDataSource.getRepository(Ballot);
+export interface PositionCandidateTally {
+  candidateId: string;
+  candidateName: string;
+  position: CandidatePosition;
+  manifesto: string | null;
+  imageUrl: string | null;
+  totalVotes: number;
+  percentage: number;
+  isWinner: boolean;
+}
 
-  if (!includeUnpublished && election.status !== "completed") {
-    throw new Error("Results are available only for completed elections");
+export interface PositionResult {
+  position: CandidatePosition;
+  totalVotes: number;
+  resultStatus: "no_votes" | "tie" | "winner_declared";
+  winners: Array<{
+    candidateId: string;
+    candidateName: string;
+    imageUrl: string | null;
+    totalVotes: number;
+    percentage: number;
+  }>;
+  candidates: PositionCandidateTally[];
+}
+
+export interface ElectionTurnout {
+  eligibleVoters: number;
+  totalVotersParticipated: number;
+  totalParticipants: number;
+  turnoutPercentage: number;
+}
+
+export interface SerializedElectionSummary {
+  id: string;
+  title: string;
+  description: string | null;
+  status: Election["status"];
+  targetClass: string | null;
+  targetSection: string | null;
+  startDate: Date;
+  endDate: Date;
+  resultsPublished: boolean;
+  resultsPublishedAt: Date | null;
+}
+
+export interface MaskedElectionResult {
+  masked: true;
+  resultsPublished: false;
+  resultsPublishedAt: null;
+  sealReason: "active_voting" | "pending_audit";
+  message: string;
+  election: SerializedElectionSummary;
+  turnout: ElectionTurnout;
+  totalCandidates: number;
+  positions: [];
+}
+
+export interface UnmaskedElectionResult {
+  masked: false;
+  previewOnly: boolean;
+  resultsPublished: boolean;
+  resultsPublishedAt: Date | null;
+  election: SerializedElectionSummary;
+  turnout: ElectionTurnout;
+  totalCandidates: number;
+  totalParticipants: number;
+  totalVotersParticipated: number;
+  eligibleVoters: number;
+  turnoutPercentage: number;
+  totalBallotsCast: number;
+  positions: PositionResult[];
+}
+
+export type ElectionResultPayload =
+  | MaskedElectionResult
+  | UnmaskedElectionResult;
+
+const serializeElection = (election: Election): SerializedElectionSummary => ({
+  id: election.id,
+  title: election.title,
+  description: election.description,
+  status: election.status,
+  targetClass: election.targetClass,
+  targetSection: election.targetSection,
+  startDate: election.startDate,
+  endDate: election.endDate,
+  resultsPublished: Boolean(election.resultsPublished),
+  resultsPublishedAt: election.resultsPublishedAt ?? null
+});
+
+/**
+ * Pure per-position tally calculator across the 5 canonical positions.
+ * Independently computes totalVotes, percentages, winners, and tie/no_votes status per position.
+ */
+export const computePositionResults = (
+  candidates: Array<
+    Pick<Candidate, "id" | "fullName" | "position" | "manifesto" | "imageUrl">
+  >,
+  ballotCountMap: Map<string, number>
+): PositionResult[] => {
+  return CANDIDATE_POSITIONS.map((position) => {
+    const positionCandidates = candidates.filter(
+      (candidate) => candidate.position === position
+    );
+
+    const rawCounts = positionCandidates.map((candidate) => ({
+      candidateId: candidate.id,
+      candidateName: candidate.fullName,
+      position,
+      manifesto: candidate.manifesto ?? null,
+      imageUrl: candidate.imageUrl ?? null,
+      totalVotes: ballotCountMap.get(candidate.id) ?? 0
+    }));
+
+    const totalVotes = rawCounts.reduce(
+      (sum, item) => sum + item.totalVotes,
+      0
+    );
+
+    const highestVotes = Math.max(
+      0,
+      ...rawCounts.map((item) => item.totalVotes)
+    );
+
+    const withPercentages: PositionCandidateTally[] = rawCounts
+      .map((item) => {
+        const percentage =
+          totalVotes === 0
+            ? 0
+            : Number(((item.totalVotes / totalVotes) * 100).toFixed(2));
+        const isWinner = totalVotes > 0 && item.totalVotes === highestVotes;
+
+        return {
+          ...item,
+          percentage,
+          isWinner
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.totalVotes - a.totalVotes ||
+          a.candidateName.localeCompare(b.candidateName)
+      );
+
+    const winners = withPercentages
+      .filter((item) => item.isWinner)
+      .map((item) => ({
+        candidateId: item.candidateId,
+        candidateName: item.candidateName,
+        imageUrl: item.imageUrl,
+        totalVotes: item.totalVotes,
+        percentage: item.percentage
+      }));
+
+    const resultStatus: PositionResult["resultStatus"] =
+      totalVotes === 0
+        ? "no_votes"
+        : winners.length > 1
+          ? "tie"
+          : "winner_declared";
+
+    return {
+      position,
+      totalVotes,
+      resultStatus,
+      winners,
+      candidates: withPercentages
+    };
+  });
+};
+
+export const computeElectionTurnout = async (
+  election: Election
+): Promise<ElectionTurnout> => {
+  const userRepo = AppDataSource.getRepository(User);
+  const participationRepo = AppDataSource.getRepository(VoteParticipation);
+
+  const eligibleQuery = userRepo
+    .createQueryBuilder("user")
+    .where("user.role = :role", { role: "voter" })
+    .andWhere("user.isActive = :isActive", { isActive: true });
+
+  if (election.targetClass) {
+    eligibleQuery.andWhere(
+      "LOWER(TRIM(user.className)) = LOWER(TRIM(:targetClass))",
+      { targetClass: election.targetClass }
+    );
   }
 
-  const candidates = await candidateRepository.find({
-    where: { electionId: election.id },
-    order: { fullName: "ASC" }
-  });
+  if (election.targetSection) {
+    eligibleQuery.andWhere(
+      "LOWER(TRIM(user.section)) = LOWER(TRIM(:targetSection))",
+      { targetSection: election.targetSection }
+    );
+  }
 
-  const voteCounts = await ballotRepository
-    .createQueryBuilder("ballot")
-    .select("ballot.candidateId", "candidateId")
-    .addSelect("COUNT(ballot.id)", "totalVotes")
-    .where("ballot.electionId = :electionId", {
-      electionId: election.id
-    })
-    .groupBy("ballot.candidateId")
-    .getRawMany<{
-      candidateId: string;
-      totalVotes: string;
-    }>();
+  const [eligibleVoters, totalVotersParticipated] = await Promise.all([
+    eligibleQuery.getCount(),
+    participationRepo.count({ where: { electionId: election.id } })
+  ]);
 
-  const countMap = new Map(
-    voteCounts.map((item) => [
-      item.candidateId,
-      Number(item.totalVotes)
-    ])
-  );
-
-  const results = candidates.map((candidate) => ({
-    candidateId: candidate.id,
-    candidateName: candidate.fullName,
-    manifesto: candidate.manifesto,
-    totalVotes: countMap.get(candidate.id) ?? 0
-  }));
-
-  const totalVotes = results.reduce(
-    (total, candidate) => total + candidate.totalVotes,
-    0
-  );
-
-  const candidatesWithPercentage = results.map((candidate) => ({
-    ...candidate,
-    percentage:
-      totalVotes === 0
-        ? 0
-        : Number(((candidate.totalVotes / totalVotes) * 100).toFixed(2))
-  }));
-
-  const highestVotes = Math.max(
-    0,
-    ...candidatesWithPercentage.map((candidate) => candidate.totalVotes)
-  );
-
-  const winners =
-    totalVotes === 0
-      ? []
-      : candidatesWithPercentage.filter(
-          (candidate) => candidate.totalVotes === highestVotes
-        );
-
-  const resultStatus =
-    totalVotes === 0
-      ? "no_votes"
-      : winners.length > 1
-        ? "tie"
-        : "winner_declared";
+  const turnoutPercentage =
+    eligibleVoters === 0
+      ? 0
+      : Number(((totalVotersParticipated / eligibleVoters) * 100).toFixed(2));
 
   return {
-    election: {
-      id: election.id,
-      title: election.title,
-      description: election.description,
-      status: election.status,
-      targetClass: election.targetClass,
-      targetSection: election.targetSection,
-      startDate: election.startDate,
-      endDate: election.endDate
-    },
-    totalCandidates: candidates.length,
-    totalVotes,
-    resultStatus,
-    winners,
-    candidates: candidatesWithPercentage
+    eligibleVoters,
+    totalVotersParticipated,
+    totalParticipants: totalVotersParticipated,
+    turnoutPercentage
   };
 };
 
-export const getElectionResults = async (
+const buildMaskedResult = async (
+  election: Election
+): Promise<MaskedElectionResult> => {
+  const cacheKey = CACHE_KEYS.resultsMasked(election.id);
+  const cached = await cacheService.getJson<MaskedElectionResult>(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  // Strictly NEVER query ballots grouped by candidateId when masked!
+  const candidateRepo = AppDataSource.getRepository(Candidate);
+  const [turnout, totalCandidates] = await Promise.all([
+    computeElectionTurnout(election),
+    candidateRepo.count({ where: { electionId: election.id } })
+  ]);
+
+  const payload: MaskedElectionResult = {
+    masked: true,
+    resultsPublished: false,
+    resultsPublishedAt: null,
+    sealReason:
+      election.status === "completed" ? "pending_audit" : "active_voting",
+    message: "Results are sealed pending official audit and publication.",
+    election: serializeElection(election),
+    turnout,
+    totalCandidates,
+    positions: []
+  };
+
+  await cacheService.setJson(cacheKey, payload, 20);
+  return payload;
+};
+
+const buildUnmaskedResult = async (
+  election: Election
+): Promise<UnmaskedElectionResult> => {
+  const cacheKey = CACHE_KEYS.resultsFull(election.id);
+  const cached = await cacheService.getJson<UnmaskedElectionResult>(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const candidateRepository = AppDataSource.getRepository(Candidate);
+  const ballotRepository = AppDataSource.getRepository(Ballot);
+
+  const [candidates, voteCounts, turnout] = await Promise.all([
+    candidateRepository.find({
+      where: { electionId: election.id },
+      order: { fullName: "ASC" }
+    }),
+    ballotRepository
+      .createQueryBuilder("ballot")
+      .select("ballot.candidateId", "candidateId")
+      .addSelect("COUNT(ballot.id)", "totalVotes")
+      .where("ballot.electionId = :electionId", {
+        electionId: election.id
+      })
+      .groupBy("ballot.candidateId")
+      .getRawMany<{ candidateId: string; totalVotes: string }>(),
+    computeElectionTurnout(election)
+  ]);
+
+  const countMap = new Map(
+    voteCounts.map((item) => [item.candidateId, Number(item.totalVotes)])
+  );
+
+  const positions = computePositionResults(candidates, countMap);
+  const totalBallotsCast = positions.reduce(
+    (sum, position) => sum + position.totalVotes,
+    0
+  );
+
+  const payload: UnmaskedElectionResult = {
+    masked: false,
+    previewOnly: !election.resultsPublished,
+    resultsPublished: Boolean(election.resultsPublished),
+    resultsPublishedAt: election.resultsPublishedAt ?? null,
+    election: serializeElection(election),
+    turnout,
+    totalCandidates: candidates.length,
+    totalParticipants: turnout.totalVotersParticipated,
+    totalVotersParticipated: turnout.totalVotersParticipated,
+    eligibleVoters: turnout.eligibleVoters,
+    turnoutPercentage: turnout.turnoutPercentage,
+    totalBallotsCast,
+    positions
+  };
+
+  await cacheService.setJson(cacheKey, payload, 30);
+  return payload;
+};
+
+export const getElectionResultsForRole = async (
   electionId: string,
-  includeUnpublished = true
-) => {
+  role: UserRole
+): Promise<ElectionResultPayload> => {
   const electionRepository = AppDataSource.getRepository(Election);
 
   const election = await electionRepository.findOne({
@@ -112,10 +331,30 @@ export const getElectionResults = async (
     throw new Error("Election not found");
   }
 
-  return buildElectionResult(election, includeUnpublished);
+  const isPublished =
+    election.status === "completed" && election.resultsPublished === true;
+
+  // Enforce server-side result masking for non-admin callers whenever unpublished
+  if (role !== "admin" && !isPublished) {
+    return buildMaskedResult(election);
+  }
+
+  return buildUnmaskedResult(election);
 };
 
-export const getAllAdminResults = async () => {
+export const getElectionResults = async (
+  electionId: string,
+  includeUnpublished = true
+): Promise<ElectionResultPayload> => {
+  return getElectionResultsForRole(
+    electionId,
+    includeUnpublished ? "admin" : "voter"
+  );
+};
+
+export const getAllAdminResults = async (): Promise<
+  UnmaskedElectionResult[]
+> => {
   const electionRepository = AppDataSource.getRepository(Election);
 
   const elections = await electionRepository.find({
@@ -123,6 +362,6 @@ export const getAllAdminResults = async () => {
   });
 
   return Promise.all(
-    elections.map((election) => buildElectionResult(election, true))
+    elections.map((election) => buildUnmaskedResult(election))
   );
 };

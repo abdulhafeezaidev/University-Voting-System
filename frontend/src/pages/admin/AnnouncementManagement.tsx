@@ -1,276 +1,215 @@
-
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
-import api from "../../services/api";
+import { Send } from "lucide-react";
 
-type NotificationType =
-  | "announcement"
-  | "election"
-  | "reminder"
-  | "important";
+import { announceNotificationsChanged } from "../../components/layout/shell-events";
+import Alert from "../../components/ui/Alert";
+import Button from "../../components/ui/Button";
+import FormField from "../../components/ui/FormField";
+import PageHeader from "../../components/ui/PageHeader";
+import { useToast } from "../../components/ui/toast-context";
+import api, { getErrorMessage } from "../../services/api";
+import { formatNumber } from "../../utils/format";
+
+type BroadcastType = "announcement" | "election" | "reminder" | "important";
+type Audience = "all" | "target";
+
+interface FormErrors {
+  title?: string;
+  message?: string;
+  targetClass?: string;
+}
+
+const TITLE_MAX = 120;
+const MESSAGE_MAX = 1000;
+
+const typeOptions: { value: BroadcastType; label: string }[] = [
+  { value: "announcement", label: "Announcement" },
+  { value: "election", label: "Election update" },
+  { value: "reminder", label: "Reminder" },
+  { value: "important", label: "Important" },
+];
 
 function AnnouncementManagement() {
-  const navigate = useNavigate();
+  const toast = useToast();
 
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
-  const [type, setType] = useState<NotificationType>("announcement");
-  const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState("");
-  const [error, setError] = useState("");
+  const [type, setType] = useState<BroadcastType>("announcement");
+  const [audience, setAudience] = useState<Audience>("all");
+  const [targetClass, setTargetClass] = useState("");
+  const [targetSection, setTargetSection] = useState("");
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const validate = (): FormErrors => {
+    const next: FormErrors = {};
+    if (!title.trim()) next.title = "Enter a title.";
+    else if (title.trim().length > TITLE_MAX) next.title = `Title must be ${TITLE_MAX} characters or fewer.`;
+    if (!message.trim()) next.message = "Enter a message.";
+    else if (message.trim().length > MESSAGE_MAX) next.message = `Message must be ${MESSAGE_MAX} characters or fewer.`;
+    if (audience === "target" && !targetClass.trim()) {
+      next.targetClass = "Enter a class, or send to all students.";
+    }
+    return next;
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
 
-    setSuccess("");
-    setError("");
+    const found = validate();
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
 
-    const cleanTitle = title.trim();
-    const cleanMessage = message.trim();
+    setSubmitting(true);
+    setSubmitError(null);
 
-    if (!cleanTitle || !cleanMessage) {
-      setError("Please enter both announcement title and message.");
-      return;
-    }
-
-    if (cleanTitle.length > 150) {
-      setError("Title cannot exceed 150 characters.");
-      return;
-    }
-
-    if (cleanMessage.length > 5000) {
-      setError("Message cannot exceed 5000 characters.");
-      return;
+    const payload: Record<string, string> = {
+      title: title.trim(),
+      message: message.trim(),
+      type,
+    };
+    if (audience === "target") {
+      payload.targetClass = targetClass.trim();
+      if (targetSection.trim()) payload.targetSection = targetSection.trim();
     }
 
     try {
-      setLoading(true);
-
-      const response = await api.post("/notifications/broadcast", {
-        title: cleanTitle,
-        message: cleanMessage,
-        type,
-      });
-
-      setSuccess(
-        response.data?.message ||
-          "Announcement sent successfully to active students."
+      const response = await api.post("/notifications/broadcast", payload);
+      const sent = Number(response.data?.data?.sent ?? 0);
+      toast.notify(
+        "success",
+        `Announcement sent to ${formatNumber(sent)} ${sent === 1 ? "student" : "students"}.`
       );
-
+      announceNotificationsChanged();
       setTitle("");
       setMessage("");
       setType("announcement");
+      setAudience("all");
+      setTargetClass("");
+      setTargetSection("");
+      setErrors({});
     } catch (err: unknown) {
-      const errorMessage =
-        typeof err === "object" &&
-        err !== null &&
-        "response" in err &&
-        typeof err.response === "object" &&
-        err.response !== null &&
-        "data" in err.response &&
-        typeof err.response.data === "object" &&
-        err.response.data !== null &&
-        "message" in err.response.data
-          ? String(err.response.data.message)
-          : "Unable to send announcement. Please try again.";
-
-      setError(errorMessage);
+      const text = getErrorMessage(err, "Unable to send the announcement. Please try again.");
+      setSubmitError(text);
+      toast.notify("error", text);
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-vh-100 bg-light">
-      <nav
-        className="navbar navbar-dark px-3 px-md-5 py-3 shadow-sm"
-        style={{ backgroundColor: "#142f52" }}
-      >
-        <span className="navbar-brand fw-bold mb-0">
-          🎓 University Voting System
-        </span>
+    <div className="vg-stack">
+      <PageHeader
+        title="Announcements"
+        description="Broadcast a notification to every student, or to a specific class and section."
+      />
 
-        <button
-          className="btn btn-outline-light btn-sm"
-          onClick={() => navigate("/dashboard")}
-        >
-          Back to Dashboard
-        </button>
-      </nav>
-
-      <main className="container py-4 py-md-5">
-        <div className="mb-4">
-          <p className="text-primary fw-semibold mb-1">
-            ADMINISTRATION
-          </p>
-          <h2 className="fw-bold">Announcements Management</h2>
-          <p className="text-muted">
-            Send important university updates and election announcements
-            to active students.
-          </p>
+      <form className="vg-card" onSubmit={handleSubmit} noValidate>
+        <div className="vg-card-head">
+          <h2>New announcement</h2>
         </div>
+        <div className="vg-card-body vg-stack">
+          {submitError && (
+            <Alert tone="error" title="Announcement not sent">
+              {submitError}
+            </Alert>
+          )}
 
-        <div className="row g-4">
-          <div className="col-lg-8">
-            <div className="card border-0 shadow-sm rounded-4">
-              <div className="card-body p-4 p-md-5">
-                <h5 className="fw-bold mb-4">
-                  Create New Announcement
-                </h5>
+          <div className="vg-form-grid">
+            <FormField label="Title" required error={errors.title} className="vg-span-2">
+              <input
+                className="vg-input"
+                type="text"
+                value={title}
+                maxLength={TITLE_MAX + 20}
+                placeholder="e.g. Voting closes at 6:00 PM"
+                disabled={submitting}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </FormField>
 
-                {success && (
-                  <div className="alert alert-success" role="alert">
-                    {success}
-                  </div>
-                )}
+            <FormField
+              label="Message"
+              required
+              error={errors.message}
+              hint={`${message.length}/${MESSAGE_MAX} characters`}
+              className="vg-span-2"
+            >
+              <textarea
+                className="vg-textarea"
+                rows={5}
+                value={message}
+                placeholder="Write the message students will see."
+                disabled={submitting}
+                onChange={(event) => setMessage(event.target.value)}
+              />
+            </FormField>
 
-                {error && (
-                  <div className="alert alert-danger" role="alert">
-                    {error}
-                  </div>
-                )}
+            <FormField label="Type">
+              <select
+                className="vg-select"
+                value={type}
+                disabled={submitting}
+                onChange={(event) => setType(event.target.value as BroadcastType)}
+              >
+                {typeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </FormField>
 
-                <form onSubmit={handleSubmit}>
-                  <div className="mb-4">
-                    <label className="form-label fw-semibold">
-                      Announcement Title
-                    </label>
+            <FormField label="Audience">
+              <select
+                className="vg-select"
+                value={audience}
+                disabled={submitting}
+                onChange={(event) => setAudience(event.target.value as Audience)}
+              >
+                <option value="all">All students</option>
+                <option value="target">Specific class / section</option>
+              </select>
+            </FormField>
 
-                    <input
-                      type="text"
-                      className="form-control form-control-lg"
-                      placeholder="Enter announcement title"
-                      value={title}
-                      onChange={(event) => setTitle(event.target.value)}
-                      maxLength={150}
-                      required
-                    />
-
-                    <small className="text-muted">
-                      {title.length}/150 characters
-                    </small>
-                  </div>
-
-                  <div className="mb-4">
-                    <label className="form-label fw-semibold">
-                      Announcement Type
-                    </label>
-
-                    <select
-                      className="form-select form-select-lg"
-                      value={type}
-                      onChange={(event) =>
-                        setType(event.target.value as NotificationType)
-                      }
-                    >
-                      <option value="announcement">General Announcement</option>
-                      <option value="election">Election Update</option>
-                      <option value="reminder">Reminder</option>
-                      <option value="important">Important Notice</option>
-                    </select>
-                  </div>
-
-                  <div className="mb-4">
-                    <label className="form-label fw-semibold">
-                      Announcement Message
-                    </label>
-
-                    <textarea
-                      className="form-control"
-                      rows={7}
-                      placeholder="Write your complete announcement here..."
-                      value={message}
-                      onChange={(event) => setMessage(event.target.value)}
-                      maxLength={5000}
-                      required
-                    />
-
-                    <small className="text-muted">
-                      {message.length}/5000 characters
-                    </small>
-                  </div>
-
-                  <div className="alert alert-info">
-                    <strong>Notice:</strong> This announcement will be sent
-                    to all active student accounts supported by the
-                    notification service.
-                  </div>
-
-                  <div className="d-flex flex-wrap gap-2">
-                    <button
-                      type="submit"
-                      className="btn btn-primary px-4 py-2"
-                      disabled={loading}
-                    >
-                      {loading ? "Sending..." : "Send Announcement"}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn btn-outline-secondary px-4 py-2"
-                      disabled={loading}
-                      onClick={() => {
-                        setTitle("");
-                        setMessage("");
-                        setType("announcement");
-                        setError("");
-                        setSuccess("");
-                      }}
-                    >
-                      Clear Form
-                    </button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          </div>
-
-          <div className="col-lg-4">
-            <div className="card border-0 shadow-sm rounded-4 mb-4">
-              <div className="card-body p-4">
-                <h5 className="fw-bold mb-3">
-                  Announcement Guidelines
-                </h5>
-
-                <ul className="text-muted ps-3 mb-0">
-                  <li className="mb-2">
-                    Use a clear and meaningful title.
-                  </li>
-                  <li className="mb-2">
-                    Select the correct announcement category.
-                  </li>
-                  <li className="mb-2">
-                    Keep the message professional and understandable.
-                  </li>
-                  <li>
-                    Verify the message before sending it.
-                  </li>
-                </ul>
-              </div>
-            </div>
-
-            <div className="card border-0 shadow-sm rounded-4">
-              <div className="card-body p-4">
-                <h5 className="fw-bold mb-2">
-                  Student Notifications
-                </h5>
-
-                <p className="text-muted">
-                  Students can view announcements from their Notifications
-                  page after signing in.
-                </p>
-
-                <button
-                  className="btn btn-outline-primary w-100"
-                  onClick={() => navigate("/dashboard")}
-                >
-                  Return to Dashboard
-                </button>
-              </div>
-            </div>
+            {audience === "target" && (
+              <>
+                <FormField label="Class" required error={errors.targetClass}>
+                  <input
+                    className="vg-input"
+                    type="text"
+                    value={targetClass}
+                    placeholder="e.g. BSCS"
+                    disabled={submitting}
+                    onChange={(event) => setTargetClass(event.target.value)}
+                  />
+                </FormField>
+                <FormField label="Section" hint="Optional. Leave empty for every section in the class.">
+                  <input
+                    className="vg-input"
+                    type="text"
+                    value={targetSection}
+                    placeholder="e.g. A"
+                    disabled={submitting}
+                    onChange={(event) => setTargetSection(event.target.value)}
+                  />
+                </FormField>
+              </>
+            )}
           </div>
         </div>
-      </main>
+        <div className="vg-card-foot">
+          <Button
+            type="submit"
+            loading={submitting}
+            icon={<Send size={20} strokeWidth={1.5} aria-hidden="true" />}
+          >
+            {submitting ? "Sending…" : "Send announcement"}
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }

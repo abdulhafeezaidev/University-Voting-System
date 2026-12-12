@@ -1,4 +1,3 @@
-
 import { Request, Response } from "express";
 
 import {
@@ -9,17 +8,18 @@ import {
 import {
   createCandidate,
   getCandidatesByElection,
+  getCandidateById,
   updateCandidate,
   deleteCandidate
 } from "../services/candidate.service";
 
-// Create Candidate
 export const create = async (req: Request, res: Response) => {
   const validation = createCandidateSchema.safeParse(req.body);
 
   if (!validation.success) {
     return res.status(400).json({
       success: false,
+      message: validation.error.issues[0]?.message || "Invalid candidate payload",
       errors: validation.error.issues
     });
   }
@@ -27,10 +27,7 @@ export const create = async (req: Request, res: Response) => {
   try {
     const electionId = String(req.params.electionId);
 
-    const candidate = await createCandidate(
-      electionId,
-      validation.data
-    );
+    const candidate = await createCandidate(electionId, validation.data);
 
     return res.status(201).json({
       success: true,
@@ -42,18 +39,13 @@ export const create = async (req: Request, res: Response) => {
 
     return res.status(400).json({
       success: false,
-      message: error instanceof Error
-        ? error.message
-        : "Unable to add candidate"
+      message:
+        error instanceof Error ? error.message : "Unable to add candidate"
     });
   }
 };
 
-// Get Candidates by Election
-export const getByElection = async (
-  req: Request,
-  res: Response
-) => {
+export const getByElection = async (req: Request, res: Response) => {
   try {
     const electionId = String(req.params.electionId);
 
@@ -68,20 +60,46 @@ export const getByElection = async (
 
     return res.status(404).json({
       success: false,
-      message: error instanceof Error
-        ? error.message
-        : "Unable to fetch candidates"
+      message:
+        error instanceof Error ? error.message : "Unable to fetch candidates"
     });
   }
 };
 
-// Update Candidate
+export const getOne = async (req: Request, res: Response) => {
+  try {
+    const candidateId = String(req.params.id);
+    const candidate = await getCandidateById(candidateId);
+
+    if (!candidate) {
+      return res.status(404).json({
+        success: false,
+        message: "Candidate not found"
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: candidate
+    });
+  } catch (error) {
+    console.error("Get candidate error:", error);
+
+    return res.status(400).json({
+      success: false,
+      message:
+        error instanceof Error ? error.message : "Unable to fetch candidate"
+    });
+  }
+};
+
 export const update = async (req: Request, res: Response) => {
   const validation = updateCandidateSchema.safeParse(req.body);
 
   if (!validation.success) {
     return res.status(400).json({
       success: false,
+      message: validation.error.issues[0]?.message || "Invalid candidate update",
       errors: validation.error.issues
     });
   }
@@ -89,10 +107,7 @@ export const update = async (req: Request, res: Response) => {
   try {
     const candidateId = String(req.params.id);
 
-    const candidate = await updateCandidate(
-      candidateId,
-      validation.data
-    );
+    const candidate = await updateCandidate(candidateId, validation.data);
 
     if (!candidate) {
       return res.status(404).json({
@@ -111,14 +126,12 @@ export const update = async (req: Request, res: Response) => {
 
     return res.status(400).json({
       success: false,
-      message: error instanceof Error
-        ? error.message
-        : "Unable to update candidate"
+      message:
+        error instanceof Error ? error.message : "Unable to update candidate"
     });
   }
 };
 
-// Delete Candidate
 export const remove = async (req: Request, res: Response) => {
   try {
     const candidateId = String(req.params.id);
@@ -134,16 +147,15 @@ export const remove = async (req: Request, res: Response) => {
 
     return res.status(200).json({
       success: true,
-      message: "Candidate deleted successfully"
+      message: "Candidate removed successfully"
     });
   } catch (error) {
     console.error("Delete candidate error:", error);
 
     return res.status(400).json({
       success: false,
-      message: error instanceof Error
-        ? error.message
-        : "Unable to delete candidate"
+      message:
+        error instanceof Error ? error.message : "Unable to delete candidate"
     });
   }
 };

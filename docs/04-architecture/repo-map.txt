@@ -1,0 +1,198 @@
+# AI-SEO Repository Map (`University-Voting-System`)
+# Files scanned: 86 | Token budget: ~2000 | Focus: global
+
+frontend/src/app/store.ts (rank=0.1017):
+  L14: export type RootState = ReturnType<typeof store.getState>;
+  L16: export type AppDispatch = typeof store.dispatch;
+
+frontend/src/pages/admin/CandidateManagement.tsx (rank=0.0850):
+  L5: interface Election
+  L11: interface Candidate
+  L22: const getImageUrl = (url?: string | null) =>
+  L28: function CandidateManagement()
+  L65: const fetchElections = async () =>
+  L88: const fetchCandidates = async (electionId: string) =>
+  L153: const uploadCandidateImage = async (candidateId: string) =>
+  L245: const handleEdit = (candidate: Candidate) =>
+  L264: const handleDelete = async (candidateId: string) =>
+  L293: const resetForm = () =>
+
+backend/src/types/express.d.ts (rank=0.0838):
+  L5: interface Request
+
+frontend/src/pages/admin/ElectionManagement.tsx (rank=0.0691):
+  L5: interface Election
+  L17: interface ElectionForm
+  L35: const toLocalDateTime = (date: string) =>
+  L44: function ElectionManagement()
+  L54: const fetchElections = async () =>
+  L85: const resetForm = () =>
+  L137: const handleEdit = (election: Election) =>
+  L158: const handleDelete = async (id: string) =>
+  L182: const handleActivate = async (id: string) =>
+  L202: const getStatusClass = (status: Election["status"]) =>
+  L215: const getAudience = (election: Election) =>
+
+frontend/src/pages/voter/AvailableElections.tsx (rank=0.0499):
+  L6: interface Election
+  L16: function AvailableElections()
+  L24: const fetchElections = async () =>
+  L57: const formatDate = (date?: string) =>
+
+frontend/src/pages/Dashboard.tsx (rank=0.0401):
+  L10: interface ElectionReport
+  L23: interface AdminReports
+  L46: interface ReportsApiResponse
+  L118: function Dashboard()
+  L132: const loadReports = async () =>
+
+backend/src/modules/elections/entities/Election.ts (rank=0.0353):
+  L10: export type ElectionStatus =
+  L17: export class Election
+
+frontend/src/components/layout/Navbar.tsx (rank=0.0336):
+  L9: interface NavItem
+  L15: function Navbar()
+  L48: const handleLogout = () =>
+  L58: const isActive = (path: string) =>
+
+frontend/src/pages/admin/AnnouncementManagement.tsx (rank=0.0294):
+  L6: type NotificationType =
+  L12: function AnnouncementManagement()
+  L22: const handleSubmit = async (event: FormEvent<HTMLFormElement>) =>
+
+frontend/src/pages/admin/StudentManagement.tsx (rank=0.0270):
+  L5: interface Student
+  L30: const loadStudents = async () =>
+  L49: const handleChange = (e: React.ChangeEvent<HTMLInputElement>) =>
+  L56: const handleAddStudent = async (e: React.FormEvent<HTMLFormElement>) =>
+  L92: const handleStatusChange = async (student: Student) =>
+  L115: const handleEdit = async (student: Student) =>
+
+frontend/src/pages/Register.tsx (rank=0.0267):
+  L7: function Register()
+  L17: const handleSubmit = async (e: FormEvent<HTMLFormElement>) =>
+
+frontend/src/pages/Login.tsx (rank=0.0262):
+  L9: interface LoginProps
+  L13: function Login({ role }: LoginProps)
+  L24: const handleSubmit = async (e: FormEvent<HTMLFormElement>) =>
+
+backend/src/modules/users/entities/User.ts (rank=0.0215):
+  L10: export type UserRole = "admin" | "voter";
+  L13: export class User
+
+frontend/src/pages/voter/VotingPage.tsx (rank=0.0205):
+  L6: interface Candidate
+  L13: interface VotingHistory
+  L17: interface NavigationState
+  L22: function VotingPage()
+  L46: const loadVotingData = async () =>
+  L118: const submitVote = async () =>
+
+backend/src/scripts/check-db.ts (rank=0.0200):
+  L5: async function check()
+
+backend/src/modules/candidates/entities/Candidate.ts (rank=0.0190):
+  L20: export type CandidatePosition = (typeof CANDIDATE_POSITIONS)[number];
+  L23: export class Candidate
+
+frontend/src/pages/Notifications.tsx (rank=0.0183):
+  L6: interface NotificationItem
+  L15: function Notifications()
+  L54: const markRead = async (id: string) =>
+  L72: const markAllRead = async () =>
+
+backend/src/modules/votes/entities/VoteParticipation.ts (rank=0.0180):
+  L12: export class VoteParticipation
+
+frontend/src/features/candidates/candidateSlice.ts (rank=0.0167):
+  L5: export interface Candidate
+  L12: interface CandidateState
+
+backend/src/middlewares/role.middleware.ts (rank=0.0162):
+  L3: type UserRole = "admin" | "voter";
+  L5: export const authorizeRoles = (...allowedRoles: UserRole[]) =>
+
+backend/src/modules/auth/controllers/auth.controller.ts (rank=0.0139):
+  L12: export const login = async (req: Request, res: Response) =>
+  L75: export const getMe = (req: Request, res: Response) =>
+
+backend/src/server.ts (rank=0.0133):
+  L10: const startServer = async () =>
+
+backend/src/modules/elections/controllers/election.controller.ts (rank=0.0111):
+  L17: export const create = async (req: Request, res: Response) =>
+  L45: export const getAll = async (req: Request, res: Response) =>
+  L69: export const getOne = async (req: Request, res: Response) =>
+  L103: export const update = async (req: Request, res: Response) =>
+  L146: export const remove = async (req: Request, res: Response) =>
+  L176: export const activate = async (req: Request, res: Response) =>
+
+frontend/src/pages/voter/VotingHistory.tsx (rank=0.0102):
+  L6: interface VotingRecord
+  L14: function VotingHistory()
+  L24: const fetchHistory = async () =>
+  L61: const formatDate = (date: string) =>
+
+backend/src/modules/candidates/controllers/candidate.controller.ts (rank=0.0102):
+  L17: export const create = async (req: Request, res: Response) =>
+  L79: export const update = async (req: Request, res: Response) =>
+  L122: export const remove = async (req: Request, res: Response) =>
+
+frontend/src/pages/admin/VoterManagement.tsx (rank=0.0097):
+  L6: interface Voter
+  L15: function VoterManagement()
+  L25: const fetchVoters = async () =>
+  L67: const handleStatusChange = async (voter: Voter) =>
+
+backend/src/scripts/add-election-target-columns.ts (rank=0.0088):
+  L3: async function main()
+
+backend/src/scripts/ensure-election-target-columns.ts (rank=0.0088):
+  L3: async function main()
+
+frontend/src/features/auth/authSlice.ts (rank=0.0078):
+  L4: export interface User
+  L14: interface AuthState
+
+frontend/src/pages/admin/AdminReports.tsx (rank=0.0059):
+  L6: interface ReportData
+  L37: function AdminReports()
+  L45: const fetchReports = async () =>
+  L78: const exportCSV = () =>
+
+backend/src/modules/votes/controllers/vote.controller.ts (rank=0.0057):
+  L6: export const submitVote = async (req: Request, res: Response) =>
+  L53: export const fetchVotingHistory = async (req: Request, res: Response) =>
+
+backend/src/modules/candidates/services/candidate.service.ts (rank=0.0052):
+  L15: const getEditableElection = async (electionId: string, action: string) =>
+  L70: export const getCandidatesByElection = async (electionId: string) =>
+  L119: export const deleteCandidate = async (candidateId: string) =>
+  L136: export const activateElection = async (electionId: string) =>
+
+frontend/src/routes/AppRoutes.tsx (rank=0.0051):
+  L36: function AppRoutes()
+
+backend/src/modules/elections/services/election.service.ts (rank=0.0048):
+  L30: export const getAllElections = async () =>
+  L81: export const getElectionById = async (id: string) =>
+  L170: export const deleteElection = async (id: string) =>
+  L186: export const activateElection = async (electionId: string) =>
+
+backend/src/modules/votes/services/vote.service.ts (rank=0.0047):
+  L15: interface Selection
+  L20: interface CastVoteInput
+  L26: export const castVote = async (data: CastVoteInput) =>
+  L164: export const getVotingHistory = async (voterId: string) =>
+
+backend/src/infra/migrations/1796366439674-InitialSchema.ts (rank=0.0042):
+  L3: export class InitialSchema1796366439674 implements MigrationInterface
+  L6: public async up(queryRunner: QueryRunner): Promise<void>
+  L15: public async down(queryRunner: QueryRunner): Promise<void>
+
+backend/src/modules/reports/services/report.service.ts (rank=0.0040):
+  L8: export const getAdminReports = async () =>
+
+... [budget reached: 49 lower-ranked files omitted]

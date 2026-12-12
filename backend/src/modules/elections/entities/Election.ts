@@ -39,6 +39,12 @@ export class Election {
   @Column({ type: "varchar", length: 50, nullable: true })
   targetSection!: string | null;
 
+  @Column({ type: "boolean", default: false })
+  resultsPublished!: boolean;
+
+  @Column({ type: "timestamp", nullable: true })
+  resultsPublishedAt!: Date | null;
+
   @CreateDateColumn()
   createdAt!: Date;
 

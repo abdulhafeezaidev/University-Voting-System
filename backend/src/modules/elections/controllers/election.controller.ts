@@ -11,7 +11,9 @@ import {
   getElectionForUser,
   updateElection,
   deleteElection,
-  activateElection
+  activateElection,
+  closeElection,
+  publishElectionResults
 } from "../services/election.service";
 
 export const create = async (req: Request, res: Response) => {
@@ -59,9 +61,7 @@ export const getAll = async (req: Request, res: Response) => {
     return res.status(500).json({
       success: false,
       message:
-        error instanceof Error
-          ? error.message
-          : "Unable to fetch elections"
+        error instanceof Error ? error.message : "Unable to fetch elections"
     });
   }
 };
@@ -93,9 +93,7 @@ export const getOne = async (req: Request, res: Response) => {
     return res.status(500).json({
       success: false,
       message:
-        error instanceof Error
-          ? error.message
-          : "Unable to fetch election"
+        error instanceof Error ? error.message : "Unable to fetch election"
     });
   }
 };
@@ -113,10 +111,7 @@ export const update = async (req: Request, res: Response) => {
   try {
     const electionId = String(req.params.id);
 
-    const election = await updateElection(
-      electionId,
-      validation.data
-    );
+    const election = await updateElection(electionId, validation.data);
 
     if (!election) {
       return res.status(404).json({
@@ -135,10 +130,7 @@ export const update = async (req: Request, res: Response) => {
 
     return res.status(400).json({
       success: false,
-      message:
-        error instanceof Error
-          ? error.message
-          : "Update failed"
+      message: error instanceof Error ? error.message : "Update failed"
     });
   }
 };
@@ -165,10 +157,7 @@ export const remove = async (req: Request, res: Response) => {
 
     return res.status(400).json({
       success: false,
-      message:
-        error instanceof Error
-          ? error.message
-          : "Delete failed"
+      message: error instanceof Error ? error.message : "Delete failed"
     });
   }
 };
@@ -187,12 +176,66 @@ export const activate = async (req: Request, res: Response) => {
   } catch (error) {
     console.error("Activate election error:", error);
 
-    return res.status(400).json({
+    const message =
+      error instanceof Error ? error.message : "Unable to activate election";
+    const statusCode = message === "Election not found" ? 404 : 400;
+
+    return res.status(statusCode).json({
       success: false,
+      message
+    });
+  }
+};
+
+export const close = async (req: Request, res: Response) => {
+  try {
+    const electionId = String(req.params.id);
+
+    const election = await closeElection(electionId);
+
+    return res.status(200).json({
+      success: true,
       message:
-        error instanceof Error
-          ? error.message
-          : "Unable to activate election"
+        "Election closed. Results remain sealed pending audit and publication.",
+      data: election
+    });
+  } catch (error) {
+    console.error("Close election error:", error);
+
+    const message =
+      error instanceof Error ? error.message : "Unable to close election";
+    const statusCode = message === "Election not found" ? 404 : 400;
+
+    return res.status(statusCode).json({
+      success: false,
+      message
+    });
+  }
+};
+
+export const publishResults = async (req: Request, res: Response) => {
+  try {
+    const electionId = String(req.params.id);
+
+    const result = await publishElectionResults(electionId);
+
+    return res.status(200).json({
+      success: true,
+      message: "Election results published successfully",
+      data: result
+    });
+  } catch (error) {
+    console.error("Publish election results error:", error);
+
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Unable to publish election results";
+    const statusCode = message === "Election not found" ? 404 : 400;
+
+    return res.status(statusCode).json({
+      success: false,
+      message
     });
   }
 };

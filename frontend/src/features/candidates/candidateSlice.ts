@@ -1,13 +1,9 @@
-
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
-import api from "../../services/api";
 
-export interface Candidate {
-  id: string;
-  fullName: string;
-  manifesto: string;
-  electionId: string;
-}
+import api, { getErrorMessage } from "../../services/api";
+import type { Candidate } from "../../types/api";
+
+export type { Candidate };
 
 interface CandidateState {
   candidates: Candidate[];
@@ -25,29 +21,22 @@ export const fetchCandidates = createAsyncThunk<
   Candidate[],
   string,
   { rejectValue: string }
->(
-  "candidates/fetchCandidates",
-  async (electionId, { rejectWithValue }) => {
-    try {
-      const response = await api.get(
-        `/candidates?electionId=${encodeURIComponent(electionId)}`
-      );
+>("candidates/fetchCandidates", async (electionId, { rejectWithValue }) => {
+  try {
+    const response = await api.get<{ data?: Candidate[] }>(
+      `/candidates/election/${encodeURIComponent(electionId)}`
+    );
+    const data = response.data?.data;
 
-      const data = response.data?.data;
-
-      if (!Array.isArray(data)) {
-        return rejectWithValue("Invalid candidate data received.");
-      }
-
-      return data;
-    } catch (error: any) {
-      return rejectWithValue(
-        error.response?.data?.message ||
-        "Unable to load candidates."
-      );
+    if (!Array.isArray(data)) {
+      return rejectWithValue("Invalid candidate data received.");
     }
+
+    return data;
+  } catch (error: unknown) {
+    return rejectWithValue(getErrorMessage(error, "Unable to load candidates."));
   }
-);
+});
 
 const candidateSlice = createSlice({
   name: "candidates",
@@ -70,8 +59,7 @@ const candidateSlice = createSlice({
       })
       .addCase(fetchCandidates.rejected, (state, action) => {
         state.loading = false;
-        state.error =
-          action.payload || "Something went wrong.";
+        state.error = action.payload || "Something went wrong.";
       });
   },
 });

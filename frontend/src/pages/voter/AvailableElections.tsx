@@ -1,170 +1,152 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { Calendar, CircleCheck, Users } from "lucide-react";
 
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import Alert from "../../components/ui/Alert";
+import EmptyState from "../../components/ui/EmptyState";
+import PageHeader from "../../components/ui/PageHeader";
+import Skeleton from "../../components/ui/Skeleton";
+import StatusBadge from "../../components/vms/StatusBadge";
+import { useAsync } from "../../hooks/useAsync";
 import api from "../../services/api";
+import type { Election, VoteHistoryItem } from "../../types/api";
+import { formatDateTime } from "../../utils/format";
 
-interface Election {
-  id: string;
-  title: string;
-  description?: string;
-  startDate?: string;
-  endDate?: string;
-  status?: string;
-  isActive?: boolean;
+type Filter = "all" | "active" | "scheduled" | "closed";
+
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "active", label: "Active" },
+  { id: "scheduled", label: "Scheduled" },
+  { id: "closed", label: "Closed & results" },
+];
+
+function matches(filter: Filter, election: Election): boolean {
+  if (filter === "all") return true;
+  if (filter === "active") return election.status === "active";
+  if (filter === "scheduled") return election.status === "scheduled" || election.status === "draft";
+  return election.status === "completed";
 }
 
 function AvailableElections() {
-  const navigate = useNavigate();
+  const [filter, setFilter] = useState<Filter>("all");
 
-  const [elections, setElections] = useState<Election[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const fetchElections = async () => {
-      try {
-        setLoading(true);
-        setError("");
-
-        const response = await api.get("/elections");
-        const data = response.data?.data;
-
-        if (!Array.isArray(data)) {
-          throw new Error("Invalid election data received.");
-        }
-
-        setElections(data);
-      } catch (err: any) {
-        setError(
-          err.response?.data?.message ||
-          err.message ||
-          "Unable to load elections."
-        );
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchElections();
-  }, []);
-
-  const activeElections = elections.filter(
-    (election) =>
-      election.status?.toLowerCase() === "active" ||
-      election.isActive === true
+  const { data, loading, error, reload } = useAsync(
+    async (signal) => {
+      const [elections, history] = await Promise.all([
+        api.get<{ data: Election[] }>("/elections", { signal }),
+        api.get<{ data: VoteHistoryItem[] }>("/votes/history", { signal }),
+      ]);
+      return { elections: elections.data.data, history: history.data.data };
+    },
+    [],
+    "Couldn't load the available elections."
   );
 
-  const formatDate = (date?: string) => {
-    if (!date) return "Not specified";
-
-    return new Date(date).toLocaleDateString();
-  };
+  const votedIds = new Set((data?.history ?? []).map((item) => item.electionId));
+  const visible = (data?.elections ?? []).filter((election) => matches(filter, election));
 
   return (
-    <div className="min-vh-100 bg-light">
-      <nav
-        className="navbar navbar-dark px-4 py-3"
-        style={{ background: "#142f52" }}
-      >
-        <span className="navbar-brand fw-bold">
-          University Voting System
-        </span>
+    <div className="vg-stack">
+      <PageHeader
+        title="Available Elections"
+        description="Elections open to your class and section. You can cast one ballot per election."
+      />
 
-        <button
-          className="btn btn-outline-light"
-          onClick={() => navigate("/dashboard")}
-        >
-          Dashboard
-        </button>
-      </nav>
+      <div className="vg-tabs" role="tablist" aria-label="Filter elections">
+        {FILTERS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            className="vg-tab"
+            aria-selected={filter === item.id}
+            onClick={() => setFilter(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
 
-      <main className="container py-5">
-        <h2 className="fw-bold">Available Elections</h2>
+      {error && <Alert tone="error" title="Couldn't load elections" onRetry={reload}>{error}</Alert>}
 
-        <p className="text-muted mb-4">
-          Explore university elections and participate in voting.
-        </p>
-
-        <div className="row g-3 mb-4">
-          <div className="col-md-6">
-            <div className="card border-0 shadow-sm p-3">
-              <p className="text-muted mb-1">Total Elections</p>
-              <h3 className="fw-bold">{elections.length}</h3>
+      {loading && !data ? (
+        <div className="vg-grid">
+          {[0, 1, 2].map((key) => (
+            <div key={key} className="vg-col-4">
+              <Skeleton variant="card" rows={1} />
             </div>
-          </div>
-
-          <div className="col-md-6">
-            <div className="card border-0 shadow-sm p-3">
-              <p className="text-muted mb-1">Active Elections</p>
-              <h3 className="fw-bold text-success">
-                {activeElections.length}
-              </h3>
-            </div>
-          </div>
+          ))}
         </div>
-
-        {error && (
-          <div className="alert alert-danger">{error}</div>
-        )}
-
-        {loading ? (
-          <div className="text-center py-5">
-            <div className="spinner-border text-primary" />
-            <p className="mt-2">Loading elections...</p>
-          </div>
-        ) : activeElections.length === 0 ? (
-          <div className="card border-0 shadow-sm text-center p-5">
-            <h5>No Active Elections</h5>
-            <p className="text-muted mb-0">
-              There are currently no active elections available.
-            </p>
-          </div>
-        ) : (
-          <div className="row g-4">
-            {activeElections.map((election) => (
-              <div className="col-md-6 col-lg-4" key={election.id}>
-                <div className="card border-0 shadow-sm h-100">
-                  <div className="card-body p-4 d-flex flex-column">
-                    <span className="badge bg-success align-self-start mb-3">
-                      Active
+      ) : visible.length === 0 && !error ? (
+        <div className="vg-card">
+          <EmptyState
+            title="No elections here"
+            hint={
+              filter === "all"
+                ? "No elections have been assigned to your class and section yet."
+                : "Nothing matches this filter. Try another tab."
+            }
+          />
+        </div>
+      ) : (
+        <div className="vg-grid">
+          {visible.map((election) => {
+            const voted = votedIds.has(election.id);
+            return (
+              <article key={election.id} className="vg-card vg-election-card vg-col-4">
+                <div className="vg-row vg-row--between">
+                  <StatusBadge election={election} />
+                  {voted && (
+                    <span className="vg-row" style={{ gap: 4, color: "var(--success-text)", fontWeight: 600, fontSize: 12 }}>
+                      <CircleCheck size={16} strokeWidth={1.5} aria-hidden="true" />
+                      Ballot cast
                     </span>
-
-                    <h5 className="fw-bold">{election.title}</h5>
-
-                    <p className="text-muted">
-                      {election.description ||
-                        "Participate in this university election."}
-                    </p>
-
-                    <div className="small mb-3">
-                      <p>
-                        <strong>Start Date:</strong>{" "}
-                        {formatDate(election.startDate)}
-                      </p>
-
-                      <p className="mb-0">
-                        <strong>End Date:</strong>{" "}
-                        {formatDate(election.endDate)}
-                      </p>
-                    </div>
-
-                    <button
-                      className="btn btn-primary mt-auto"
-                      onClick={() =>
-                        navigate(
-                          `/voter/elections/${election.id}/candidates`
-                        )
-                      }
-                    >
-                      View Candidates →
-                    </button>
-                  </div>
+                  )}
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </main>
+                <h3>{election.title}</h3>
+                {election.description && (
+                  <p style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                    {election.description}
+                  </p>
+                )}
+                <div className="vg-meta">
+                  <span className="vg-meta-row num">
+                    <Calendar size={16} strokeWidth={1.5} aria-hidden="true" />
+                    {formatDateTime(election.startDate)} → {formatDateTime(election.endDate)}
+                  </span>
+                  <span className="vg-meta-row">
+                    <Users size={16} strokeWidth={1.5} aria-hidden="true" />
+                    {election.targetClass
+                      ? `${election.targetClass}${election.targetSection ? ` · Section ${election.targetSection}` : ""}`
+                      : "Campus-wide"}
+                  </span>
+                </div>
+                <div className="vg-card-actions">
+                  {election.status === "active" && !voted && (
+                    <Link to={`/voter/elections/${election.id}/vote`} className="vg-btn vg-btn--lg">
+                      Vote now
+                    </Link>
+                  )}
+                  {voted && (
+                    <Link to="/voter/history" className="vg-btn vg-btn--secondary vg-btn--lg">
+                      View receipt
+                    </Link>
+                  )}
+                  <Link to={`/voter/elections/${election.id}/candidates`} className="vg-btn vg-btn--secondary vg-btn--lg">
+                    Candidates
+                  </Link>
+                  {(election.status === "completed" || election.status === "active") && (
+                    <Link to={`/voter/elections/${election.id}/results`} className="vg-btn vg-btn--link vg-btn--lg">
+                      Results
+                    </Link>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
