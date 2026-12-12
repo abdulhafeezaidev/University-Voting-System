@@ -1,9 +1,21 @@
 
+import crypto from "crypto";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { AppDataSource } from "../../../infra/database/data-source";
 import { CACHE_KEYS, cacheService } from "../../../infra/cache/redis";
 import { User } from "../../users/entities/User";
+
+const ACCESS_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export const generateUniqueAccessCode = (): string => {
+  const bytes = crypto.randomBytes(8);
+  let raw = "";
+  for (let i = 0; i < 8; i += 1) {
+    raw += ACCESS_CODE_ALPHABET[bytes[i] % ACCESS_CODE_ALPHABET.length];
+  }
+  return `VG-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+};
 
 export class AuthError extends Error {
   statusCode: number;
@@ -21,7 +33,7 @@ export interface RegisterStudentInput {
   rollNumber: string;
   className: string;
   section: string;
-  accessCode: string;
+  accessCode?: string;
 }
 
 const getUserRepository = () => AppDataSource.getRepository(User);
@@ -94,11 +106,11 @@ export const loginStudent = async (
 ) => {
   const normalizedRoll = rollNumber.trim();
   const user = await getUserRepository()
-    .createQueryBuilder("user")
-    .where('LOWER(user."rollNumber") = LOWER(:rollNumber)', {
+    .createQueryBuilder("u")
+    .where('LOWER(u."rollNumber") = LOWER(:rollNumber)', {
       rollNumber: normalizedRoll
     })
-    .andWhere("user.role = :role", { role: "voter" })
+    .andWhere("u.role = :role", { role: "voter" })
     .getOne();
 
   if (!user || !user.passwordHash || !user.className) {
@@ -142,8 +154,8 @@ export const registerStudent = async (input: RegisterStudentInput) => {
   const normalizedRoll = input.rollNumber.trim().toUpperCase();
 
   const existing = await userRepository
-    .createQueryBuilder("user")
-    .where('LOWER(user."rollNumber") = LOWER(:rollNumber)', {
+    .createQueryBuilder("u")
+    .where('LOWER(u."rollNumber") = LOWER(:rollNumber)', {
       rollNumber: normalizedRoll
     })
     .getOne();
@@ -156,7 +168,8 @@ export const registerStudent = async (input: RegisterStudentInput) => {
     );
   }
 
-  const passwordHash = await bcrypt.hash(input.accessCode, 12);
+  const plainAccessCode = input.accessCode?.trim() || generateUniqueAccessCode();
+  const passwordHash = await bcrypt.hash(plainAccessCode, 12);
 
   const student = userRepository.create({
     fullName: input.fullName.trim(),
@@ -178,6 +191,7 @@ export const registerStudent = async (input: RegisterStudentInput) => {
 
     return {
       status: "pending_approval" as const,
+      generatedAccessCode: plainAccessCode,
       student: {
         ...formatUser(saved),
         isActive: saved.isActive

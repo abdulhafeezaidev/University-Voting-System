@@ -202,6 +202,35 @@ describe("Student Self-Registration & Admin 1-Click Approval (Option 3)", () => 
     expect(ok.body.data.token).toBeTruthy();
   });
 
+  it("auto-generates a unique VG-XXXX-XXXX access code when accessCode is omitted and lets student sign in after approval", async () => {
+    const res = await request(app).post("/api/auth/student-register").send({
+      fullName: "Hina Tariq",
+      rollNumber: "CS-2026-101",
+      className: "CS",
+      section: "A"
+    });
+
+    expect(res.status).toBe(201);
+    const code = res.body.data.generatedAccessCode as string;
+    expect(code).toMatch(/^VG-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+    const adminToken = jwt.sign(
+      { userId: "admin-1", role: "admin" },
+      process.env.JWT_SECRET!
+    );
+    await request(app)
+      .post("/api/users/students/approve-all")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({});
+
+    const loginRes = await request(app).post("/api/auth/student-login").send({
+      rollNumber: "CS-2026-101",
+      accessCode: code
+    });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.data.token).toBeTruthy();
+  });
+
   it("rejects invalid and SQL-wildcard registration/login payloads with 400", async () => {
     const res = await request(app).post("/api/auth/student-register").send({
       fullName: "A",

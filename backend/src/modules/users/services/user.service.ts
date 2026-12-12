@@ -93,8 +93,8 @@ export const createStudent = async (
   const rollNumber = data.rollNumber.trim().toUpperCase();
 
   const existing = await userRepository
-    .createQueryBuilder("user")
-    .where('LOWER(user."rollNumber") = LOWER(:rollNumber)', { rollNumber })
+    .createQueryBuilder("u")
+    .where('LOWER(u."rollNumber") = LOWER(:rollNumber)', { rollNumber })
     .getOne();
 
   if (existing) {

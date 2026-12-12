@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useDispatch } from "react-redux";
+import { UserPlus } from "lucide-react";
 
 import AuthLayout from "../../components/layout/AuthLayout";
 import Alert from "../../components/ui/Alert";
@@ -93,9 +94,19 @@ function StudentLogin() {
         </Button>
       </form>
 
-      <p style={{ fontSize: 13, textAlign: "center" }}>
-        New student? <Link to="/register">Register with your roll number</Link>
-      </p>
+      <section
+        className="vg-card vg-stack"
+        style={{ gap: 10, padding: 16, textAlign: "center", background: "var(--surface-tint)" }}
+        aria-label="New student registration"
+      >
+        <p style={{ fontSize: 13, margin: 0, color: "var(--text-secondary)" }}>
+          First time voting? Create your student profile and get your unique access code.
+        </p>
+        <Link to="/register" className="vg-btn vg-btn--secondary vg-btn--lg vg-btn--block">
+          <UserPlus size={18} strokeWidth={1.75} aria-hidden="true" />
+          Register with your Roll Number
+        </Link>
+      </section>
     </AuthLayout>
   );
 }
