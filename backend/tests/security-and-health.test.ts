@@ -102,23 +102,29 @@ describe("Security, Strict CORS, RBAC, SSL Resolution & /health Endpoint", () =>
   });
 
   it("resolves PostgreSQL SSL cleanly for Supabase remote pooler vs localhost and explicit DB_SSL", () => {
-    expect(resolveDatabaseSsl("postgresql://u:p@localhost:5432/voting_db", undefined)).toBe(false);
-    expect(resolveDatabaseSsl("postgresql://u:p@127.0.0.1:5432/voting_db", undefined)).toBe(false);
-    expect(
-      resolveDatabaseSsl(
-        "postgresql://postgres.ref:pass@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
-        undefined
-      )
-    ).toEqual({ rejectUnauthorized: false });
-    expect(resolveDatabaseSsl("postgresql://u:p@localhost:5432/voting_db", "true")).toEqual({
-      rejectUnauthorized: false
-    });
-    expect(
-      resolveDatabaseSsl(
-        "postgresql://postgres.ref:pass@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
-        "false"
-      )
-    ).toBe(false);
+    const prevDbSsl = process.env.DB_SSL;
+    delete process.env.DB_SSL;
+    try {
+      expect(resolveDatabaseSsl("postgresql://u:p@localhost:5432/voting_db", undefined)).toBe(false);
+      expect(resolveDatabaseSsl("postgresql://u:p@127.0.0.1:5432/voting_db", undefined)).toBe(false);
+      expect(
+        resolveDatabaseSsl(
+          "postgresql://postgres.ref:pass@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+          undefined
+        )
+      ).toEqual({ rejectUnauthorized: false });
+      expect(resolveDatabaseSsl("postgresql://u:p@localhost:5432/voting_db", "true")).toEqual({
+        rejectUnauthorized: false
+      });
+      expect(
+        resolveDatabaseSsl(
+          "postgresql://postgres.ref:pass@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+          "false"
+        )
+      ).toBe(false);
+    } finally {
+      if (prevDbSsl !== undefined) process.env.DB_SSL = prevDbSsl;
+    }
   });
 
   it("validates candidate external image URLs strictly as HTTPS", () => {

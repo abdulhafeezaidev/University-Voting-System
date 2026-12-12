@@ -2,11 +2,14 @@
 import { Request, Response } from "express";
 import {
   loginSchema,
-  studentLoginSchema
+  studentLoginSchema,
+  studentRegisterSchema
 } from "../validators/auth.schema";
 import {
+  AuthError,
   loginUser,
   loginStudent,
+  registerStudent,
   getUserProfileById
 } from "../services/auth.service";
 
@@ -65,10 +68,57 @@ export const studentLogin = async (
       message: "Student login successful",
       data: result
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof AuthError) {
+      return res.status(error.statusCode).json({
+        success: false,
+        code: error.code,
+        message: error.message
+      });
+    }
+
     return res.status(401).json({
       success: false,
       message: "Invalid roll number or access code"
+    });
+  }
+};
+
+export const studentRegister = async (
+  req: Request,
+  res: Response
+) => {
+  const validation = studentRegisterSchema.safeParse(req.body);
+
+  if (!validation.success) {
+    return res.status(400).json({
+      success: false,
+      message: "Please check your registration details",
+      errors: validation.error.flatten().fieldErrors
+    });
+  }
+
+  try {
+    const result = await registerStudent(validation.data);
+
+    return res.status(201).json({
+      success: true,
+      message:
+        "Registration submitted! Your account is pending Admin approval before you can vote.",
+      data: result
+    });
+  } catch (error) {
+    if (error instanceof AuthError) {
+      return res.status(error.statusCode).json({
+        success: false,
+        code: error.code,
+        message: error.message
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to complete registration right now"
     });
   }
 };

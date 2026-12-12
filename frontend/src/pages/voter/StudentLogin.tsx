@@ -94,7 +94,7 @@ function StudentLogin() {
       </form>
 
       <p style={{ fontSize: 13, textAlign: "center" }}>
-        No access code yet? <Link to="/register">How to get access</Link>
+        New student? <Link to="/register">Register with your roll number</Link>
       </p>
     </AuthLayout>
   );

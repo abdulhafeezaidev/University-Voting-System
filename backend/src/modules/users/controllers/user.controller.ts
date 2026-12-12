@@ -7,7 +7,8 @@ import {
   updateVoterStatus,
   getAllStudents,
   createStudent,
-  updateStudent
+  updateStudent,
+  approveAllPendingStudents
 } from "../services/user.service";
 
 const updateStatusSchema = z.object({
@@ -179,6 +180,44 @@ export const editStudent = async (
     return res.status(message === "Student not found" ? 404 : 500).json({
       success: false,
       message
+    });
+  }
+};
+
+const approveAllSchema = z.object({
+  className: z.string().trim().max(100).optional(),
+  section: z.string().trim().max(50).optional()
+});
+
+// Admin: 1-click approve all pending student registrations
+export const approveAllStudents = async (
+  req: Request,
+  res: Response
+) => {
+  const validation = approveAllSchema.safeParse(req.body ?? {});
+
+  if (!validation.success) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid filter parameters"
+    });
+  }
+
+  try {
+    const result = await approveAllPendingStudents(validation.data);
+
+    return res.status(200).json({
+      success: true,
+      message:
+        result.approvedCount === 0
+          ? "No pending student registrations to approve"
+          : `Approved ${result.approvedCount} pending student${result.approvedCount === 1 ? "" : "s"}`,
+      data: result
+    });
+  } catch {
+    return res.status(500).json({
+      success: false,
+      message: "Unable to approve pending students"
     });
   }
 };

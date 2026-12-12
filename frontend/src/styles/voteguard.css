@@ -483,3 +483,42 @@
 .vg-kv dt { color: var(--text-muted); font-size: 13px; }
 .vg-kv dd { color: var(--text-primary); }
 .vg-photo-preview { width: 72px; height: 72px; }
+
+/* Mobile-first voting ergonomics (smartphones <= 768px) */
+@media (max-width: 768px) {
+  body { overflow-x: clip; }
+  .vg-main { padding: 16px; }
+  .vg-card-head { padding: 14px 16px; flex-wrap: wrap; gap: 10px; }
+  .vg-card-body { padding: 16px; }
+
+  /* 48px+ comfortable thumb tap targets */
+  .vg-btn { min-height: 44px; }
+  .vg-btn--lg { min-height: 48px; }
+  .vg-input, .vg-select { min-height: 46px; font-size: 16px; }
+
+  /* Swipeable position stepper on narrow screens */
+  .vg-stepper {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 6px;
+    scrollbar-width: thin;
+  }
+  .vg-step { flex: 0 0 auto; min-height: 44px; white-space: nowrap; }
+
+  /* Sticky bottom ballot review bar so students never lose the submit CTA */
+  .vg-ballot-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 20;
+    margin: 0 -16px -16px;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.08);
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .vg-table-wrap { -webkit-overflow-scrolling: touch; }
+  .vg-actions { flex-wrap: wrap; }
+}

@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { Pencil, Plus, Search, UserCheck, UserX } from "lucide-react";
+import { CheckCheck, Pencil, Plus, Search, UserCheck, UserX } from "lucide-react";
 
 import Alert from "../../components/ui/Alert";
 import Button from "../../components/ui/Button";
@@ -52,6 +52,8 @@ function StudentManagement() {
   const [toggling, setToggling] = useState<Student | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
   const [activatingId, setActivatingId] = useState<string | null>(null);
+  const [approveAllOpen, setApproveAllOpen] = useState(false);
+  const [approveAllBusy, setApproveAllBusy] = useState(false);
 
   const students = useAsync<Student[]>(
     async (signal) => {
@@ -64,6 +66,7 @@ function StudentManagement() {
 
   const list = useMemo(() => students.data ?? [], [students.data]);
   const activeCount = list.filter((student) => student.isActive !== false).length;
+  const pendingCount = list.length - activeCount;
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -171,10 +174,39 @@ function StudentManagement() {
     }
   };
 
+  const approveAllPending = async () => {
+    setApproveAllBusy(true);
+    try {
+      const response = await api.post<{ message?: string; data?: { approvedCount: number } }>(
+        "/users/students/approve-all",
+        {}
+      );
+      const count = response.data.data?.approvedCount ?? pendingCount;
+      notify("success", response.data.message || `Approved ${count} pending students.`);
+      setApproveAllOpen(false);
+      students.reload();
+    } catch (error) {
+      notify("error", getErrorMessage(error, "Unable to approve pending students."));
+    } finally {
+      setApproveAllBusy(false);
+    }
+  };
+
   const addButton = (
-    <Button icon={<Plus size={20} strokeWidth={1.5} />} onClick={() => openModal(null)}>
-      Add student
-    </Button>
+    <div className="vg-row" style={{ gap: 8 }}>
+      {pendingCount > 0 && (
+        <Button
+          variant="secondary"
+          icon={<CheckCheck size={20} strokeWidth={1.5} />}
+          onClick={() => setApproveAllOpen(true)}
+        >
+          Approve all pending ({pendingCount})
+        </Button>
+      )}
+      <Button icon={<Plus size={20} strokeWidth={1.5} />} onClick={() => openModal(null)}>
+        Add student
+      </Button>
+    </div>
   );
 
   const renderBody = () => {
@@ -253,8 +285,8 @@ function StudentManagement() {
                   <td>{student.section || "—"}</td>
                   <td>
                     <StatusBadge
-                      tone={active ? "active" : "neutral"}
-                      label={active ? "Active" : "Inactive"}
+                      tone={active ? "active" : "pending"}
+                      label={active ? "Approved" : "Pending / Inactive"}
                     />
                   </td>
                   <td>
@@ -285,9 +317,9 @@ function StudentManagement() {
                           icon={<UserCheck size={20} strokeWidth={1.5} />}
                           loading={activatingId === student.id}
                           onClick={() => setActive(student, true)}
-                          aria-label={`Activate ${student.fullName}`}
+                          aria-label={`Approve ${student.fullName}`}
                         >
-                          Activate
+                          Approve
                         </Button>
                       )}
                     </div>
@@ -323,8 +355,8 @@ function StudentManagement() {
               <span className="vg-kpi-value">{formatNumber(activeCount)}</span>
             </div>
             <div className="vg-card vg-kpi vg-col-4">
-              <span className="vg-kpi-label">Inactive</span>
-              <span className="vg-kpi-value">{formatNumber(list.length - activeCount)}</span>
+              <span className="vg-kpi-label">Pending / Inactive</span>
+              <span className="vg-kpi-value">{formatNumber(pendingCount)}</span>
             </div>
           </div>
         )}
@@ -358,8 +390,8 @@ function StudentManagement() {
                 onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
               >
                 <option value="all">All statuses</option>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
+                <option value="active">Approved</option>
+                <option value="inactive">Pending / Inactive</option>
               </select>
             </div>
           )}
@@ -462,6 +494,20 @@ function StudentManagement() {
         <p>
           {toggling?.fullName} will no longer be able to sign in or vote until the account is
           reactivated.
+        </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={approveAllOpen}
+        title={`Approve all ${pendingCount} pending student${pendingCount === 1 ? "" : "s"}?`}
+        confirmLabel="Approve all"
+        loading={approveAllBusy}
+        onConfirm={approveAllPending}
+        onCancel={() => setApproveAllOpen(false)}
+      >
+        <p>
+          All {pendingCount} pending student registration{pendingCount === 1 ? "" : "s"} will be
+          activated immediately and allowed to sign in and cast ballots.
         </p>
       </ConfirmDialog>
     </>

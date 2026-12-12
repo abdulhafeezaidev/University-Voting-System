@@ -6,7 +6,8 @@ import {
   updateStatus,
   getStudents,
   addStudent,
-  editStudent
+  editStudent,
+  approveAllStudents
 } from "../controllers/user.controller";
 
 import { authenticate } from "../../../middlewares/auth.middleware";
@@ -22,6 +23,7 @@ router.patch("/:id/status", updateStatus);
 
 router.get("/students", getStudents);
 router.post("/students", addStudent);
+router.post("/students/approve-all", approveAllStudents);
 router.patch("/students/:id", editStudent);
 
 export default router;

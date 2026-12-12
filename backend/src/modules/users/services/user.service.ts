@@ -90,11 +90,12 @@ export const createStudent = async (
   data: CreateStudentInput
 ) => {
   const userRepository = getUserRepository();
-  const rollNumber = data.rollNumber.trim();
+  const rollNumber = data.rollNumber.trim().toUpperCase();
 
-  const existing = await userRepository.findOne({
-    where: { rollNumber }
-  });
+  const existing = await userRepository
+    .createQueryBuilder("user")
+    .where('LOWER(user."rollNumber") = LOWER(:rollNumber)', { rollNumber })
+    .getOne();
 
   if (existing) {
     throw new Error("This roll number is already registered");
@@ -176,4 +177,41 @@ export const updateStudent = async (
     section: saved.section,
     isActive: saved.isActive
   };
+};
+
+export interface ApproveAllFilter {
+  className?: string;
+  section?: string;
+}
+
+export const approveAllPendingStudents = async (
+  filter?: ApproveAllFilter
+) => {
+  const qb = getUserRepository()
+    .createQueryBuilder()
+    .update(User)
+    .set({ isActive: true })
+    .where("role = :role", { role: "voter" })
+    .andWhere('"isActive" = :isActive', { isActive: false });
+
+  if (filter?.className && filter.className.trim()) {
+    qb.andWhere('LOWER("className") = LOWER(:className)', {
+      className: filter.className.trim()
+    });
+  }
+
+  if (filter?.section && filter.section.trim()) {
+    qb.andWhere('LOWER("section") = LOWER(:section)', {
+      section: filter.section.trim()
+    });
+  }
+
+  const result = await qb.execute();
+  const approvedCount = result.affected ?? 0;
+
+  if (approvedCount > 0) {
+    await invalidateRosterCaches();
+  }
+
+  return { approvedCount };
 };
