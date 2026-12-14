@@ -290,4 +290,53 @@ describe("Per-Position Tallying & Result Masking", () => {
     expect(findElectionSpy).toHaveBeenCalledTimes(1);
     expect(ballotSpy).not.toHaveBeenCalled();
   });
+
+  it("serves public /api/results/live/public without auth via Redis cache-aside with zero ballot queries", async () => {
+    const findElectionsSpy = vi.fn().mockResolvedValue([
+      {
+        id: "pub-elec-1",
+        title: "Student Council 2026",
+        status: "active",
+        resultsPublished: false,
+        targetClass: null,
+        targetSection: null,
+        startDate: new Date("2026-12-01T00:00:00Z"),
+        endDate: new Date("2026-12-30T00:00:00Z")
+      }
+    ]);
+    const ballotSpy = vi.fn();
+
+    vi.spyOn(AppDataSource, "getRepository").mockImplementation((entity: unknown) => {
+      if (entity === Election) return { find: findElectionsSpy } as never;
+      if (entity === Ballot) return { createQueryBuilder: ballotSpy } as never;
+      if (entity === VoteParticipation) return { count: vi.fn().mockResolvedValue(22) } as never;
+      if (entity === User) {
+        return {
+          createQueryBuilder: vi.fn().mockReturnValue({
+            where: vi.fn().mockReturnThis(),
+            andWhere: vi.fn().mockReturnThis(),
+            getCount: vi.fn().mockResolvedValue(100)
+          })
+        } as never;
+      }
+      throw new Error("Unexpected repository request");
+    });
+
+    // No Authorization header required
+    const first = await request(app).get("/api/results/live/public");
+    expect(first.status).toBe(200);
+    expect(first.body.data.cached).toBe(false);
+    expect(first.body.data.totalActiveElections).toBe(1);
+    expect(first.body.data.totalLiveVotesCast).toBe(22);
+    expect(first.body.data.elections[0].turnoutPercentage).toBe(22);
+    expect(findElectionsSpy).toHaveBeenCalledTimes(1);
+    expect(ballotSpy).not.toHaveBeenCalled();
+
+    // Second viewer hits cache directly (0 extra DB queries)
+    const second = await request(app).get("/api/results/live/public");
+    expect(second.status).toBe(200);
+    expect(second.body.data.cached).toBe(true);
+    expect(findElectionsSpy).toHaveBeenCalledTimes(1);
+    expect(ballotSpy).not.toHaveBeenCalled();
+  });
 });

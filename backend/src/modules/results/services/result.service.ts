@@ -1,3 +1,4 @@
+import { In } from "typeorm";
 import { AppDataSource } from "../../../infra/database/data-source";
 import { CACHE_KEYS, cacheService } from "../../../infra/cache/redis";
 import { Election } from "../../elections/entities/Election";
@@ -428,3 +429,93 @@ export const getLiveElectionCount = async (
   await cacheService.setJson(cacheKey, payload, LIVE_COUNT_TTL_SECONDS);
   return payload;
 };
+
+export interface PublicLiveElectionItem {
+  id: string;
+  title: string;
+  status: string;
+  resultsPublished: boolean;
+  targetClass: string | null;
+  targetSection: string | null;
+  startDate: Date;
+  endDate: Date;
+  totalParticipants: number;
+  eligibleVoters: number;
+  turnoutPercentage: number;
+}
+
+export interface PublicLiveSummary {
+  cached: boolean;
+  cacheMode: "redis" | "fallback-memory";
+  ttlSeconds: number;
+  asOf: string;
+  totalActiveElections: number;
+  totalLiveVotesCast: number;
+  elections: PublicLiveElectionItem[];
+}
+
+/**
+ * Public (unauthenticated) live turnout monitor served from Upstash Redis (10s TTL).
+ * Strictly NEVER queries `ballots` — candidate tallies remain sealed.
+ */
+export const getPublicLiveElectionsSummary =
+  async (): Promise<PublicLiveSummary> => {
+    const cacheKey = CACHE_KEYS.resultsPublicLive;
+    const cached = await cacheService.getJson<PublicLiveSummary>(cacheKey);
+    if (cached) {
+      return {
+        ...cached,
+        cached: true,
+        cacheMode: cacheService.getMode()
+      };
+    }
+
+    const electionRepository = AppDataSource.getRepository(Election);
+    const elections = await electionRepository.find({
+      where: { status: In(["active", "completed"]) },
+      order: { startDate: "DESC" }
+    });
+
+    const items = await Promise.all(
+      elections.map(async (election) => {
+        const turnout = await computeElectionTurnout(election);
+        return {
+          id: election.id,
+          title: election.title,
+          status: election.status,
+          resultsPublished: Boolean(election.resultsPublished),
+          targetClass: election.targetClass ?? null,
+          targetSection: election.targetSection ?? null,
+          startDate: election.startDate,
+          endDate: election.endDate,
+          totalParticipants: turnout.totalVotersParticipated,
+          eligibleVoters: turnout.eligibleVoters,
+          turnoutPercentage: turnout.turnoutPercentage
+        };
+      })
+    );
+
+    // Show active elections first, then completed
+    items.sort((a, b) => {
+      if (a.status === "active" && b.status !== "active") return -1;
+      if (a.status !== "active" && b.status === "active") return 1;
+      return 0;
+    });
+
+    const activeItems = items.filter((item) => item.status === "active");
+    const payload: PublicLiveSummary = {
+      cached: false,
+      cacheMode: cacheService.getMode(),
+      ttlSeconds: LIVE_COUNT_TTL_SECONDS,
+      asOf: new Date().toISOString(),
+      totalActiveElections: activeItems.length,
+      totalLiveVotesCast: activeItems.reduce(
+        (sum, item) => sum + item.totalParticipants,
+        0
+      ),
+      elections: items
+    };
+
+    await cacheService.setJson(cacheKey, payload, LIVE_COUNT_TTL_SECONDS);
+    return payload;
+  };

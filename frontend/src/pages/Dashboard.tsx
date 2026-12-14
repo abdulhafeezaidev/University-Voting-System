@@ -17,6 +17,7 @@ import EmptyState from "../components/ui/EmptyState";
 import PageHeader from "../components/ui/PageHeader";
 import ProgressBar from "../components/ui/ProgressBar";
 import Skeleton from "../components/ui/Skeleton";
+import LiveVotingPanel from "../components/vms/LiveVotingPanel";
 import StatusBadge from "../components/vms/StatusBadge";
 import VoterVerificationBox from "../components/vms/VoterVerificationBox";
 import { useAsync } from "../hooks/useAsync";
@@ -89,6 +90,8 @@ function AdminDashboard() {
         title="Election Dashboard"
         description="Live participation across all elections. Candidate tallies stay sealed until you publish them."
       />
+
+      <LiveVotingPanel compact />
 
       {error && <Alert tone="error" title="Couldn't load the dashboard" onRetry={reload}>{error}</Alert>}
 
@@ -230,6 +233,8 @@ function VoterDashboard() {
         className={user?.className}
         section={user?.section}
       />
+
+      <LiveVotingPanel compact />
 
       {error && <Alert tone="error" title="Couldn't load your elections" onRetry={reload}>{error}</Alert>}
 

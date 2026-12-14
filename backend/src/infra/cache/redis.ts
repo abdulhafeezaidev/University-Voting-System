@@ -36,6 +36,7 @@ export const CACHE_KEYS = {
   resultsMasked: (electionId: string) => `results:${electionId}:masked`,
   resultsFull: (electionId: string) => `results:${electionId}:full`,
   resultsLiveCount: (electionId: string) => `results:${electionId}:live-count`,
+  resultsPublicLive: "results:public:live",
   reportsAdmin: "reports:admin"
 };
 
@@ -571,6 +572,7 @@ export const cacheService = new ResilientCacheService();
 export const invalidateElectionCaches = async (electionId?: string) => {
   const tasks: Promise<void>[] = [
     cacheService.delByPrefix("elections:"),
+    cacheService.del(CACHE_KEYS.resultsPublicLive),
     cacheService.del(CACHE_KEYS.reportsAdmin)
   ];
 
@@ -595,6 +597,7 @@ export const invalidateCandidateCaches = async (electionId: string) => {
 export const invalidateVoteCaches = async (electionId: string) => {
   await Promise.all([
     cacheService.delByPrefix(`results:${electionId}:`),
+    cacheService.del(CACHE_KEYS.resultsPublicLive),
     cacheService.del(CACHE_KEYS.reportsAdmin)
   ]);
 };

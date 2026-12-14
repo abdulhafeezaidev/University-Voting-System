@@ -4,12 +4,16 @@ import {
   getResults,
   getStudentResults,
   getAllResults,
-  getLiveCount
+  getLiveCount,
+  getPublicLive
 } from "../controllers/result.controller";
 import { authenticate } from "../../../middlewares/auth.middleware";
 import { authorizeRoles } from "../../../middlewares/role.middleware";
 
 const router = Router();
+
+// Public (unauthenticated) Redis-cached live turnout monitor (never exposes candidate tallies)
+router.get("/live/public", getPublicLive);
 
 // Admin can view all election results.
 router.get("/", authenticate, authorizeRoles("admin"), getAllResults);

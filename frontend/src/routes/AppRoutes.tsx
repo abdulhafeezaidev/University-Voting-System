@@ -5,6 +5,7 @@ import AppShell from "../components/layout/AppShell";
 // Authentication
 import Login from "../pages/Login";
 import Register from "../pages/Register";
+import LiveVoting from "../pages/LiveVoting";
 
 // Dashboard
 import Dashboard from "../pages/Dashboard";
@@ -46,6 +47,7 @@ function AppRoutes() {
       <Route path="/student-login" element={<StudentLogin />} />
       <Route path="/login" element={<Navigate to="/student-login" replace />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/live" element={<LiveVoting />} />
 
       {/* Authenticated application (shared shell) */}
       <Route element={<ProtectedRoute allowedRoles={["admin", "voter"]} />}>

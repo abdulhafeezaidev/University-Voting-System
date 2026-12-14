@@ -2,7 +2,8 @@ import { Request, Response } from "express";
 import {
   getElectionResultsForRole,
   getAllAdminResults,
-  getLiveElectionCount
+  getLiveElectionCount,
+  getPublicLiveElectionsSummary
 } from "../services/result.service";
 
 export const getRoleAwareResults = async (req: Request, res: Response) => {
@@ -126,6 +127,25 @@ export const getLiveCount = async (req: Request, res: Response) => {
     return res.status(message === "Election not found" ? 404 : 400).json({
       success: false,
       message
+    });
+  }
+};
+
+export const getPublicLive = async (_req: Request, res: Response) => {
+  try {
+    const summary = await getPublicLiveElectionsSummary();
+
+    res.setHeader("Cache-Control", "public, max-age=5, stale-while-revalidate=5");
+    return res.status(200).json({
+      success: true,
+      message: "Public live voting summary retrieved",
+      data: summary
+    });
+  } catch (error) {
+    console.error("Public live summary error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to retrieve live voting summary"
     });
   }
 };
