@@ -5,9 +5,12 @@ import { Redis } from "@upstash/redis";
  * UPSTASH_REDIS_REST_TOKEN are configured. Stateless HTTPS REST avoids TCP
  * cold-start overhead on Vercel Serverless Functions.
  */
+const stripQuotes = (value?: string): string | undefined =>
+  value?.trim().replace(/^["']|["']$/g, "").trim();
+
 export const createUpstashRedisClient = (): Redis | null => {
-  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const url = stripQuotes(process.env.UPSTASH_REDIS_REST_URL);
+  const token = stripQuotes(process.env.UPSTASH_REDIS_REST_TOKEN);
 
   if (!url || !token) {
     return null;
