@@ -1,5 +1,7 @@
 import { randomUUID } from "crypto";
 import Redis from "ioredis";
+import type { Redis as UpstashRedis } from "@upstash/redis";
+import { upstashRedis } from "../../lib/redis";
 
 interface MemoryEntry {
   value: string;
@@ -44,6 +46,7 @@ export interface CacheHealthStatus {
 }
 
 class ResilientCacheService {
+  private upstash: UpstashRedis | null = null;
   private redis: Redis | null = null;
   private redisReady = false;
   private fallbackWarned = false;
@@ -53,10 +56,14 @@ class ResilientCacheService {
   private readonly memoryRates = new Map<string, MemoryRateEntry>();
 
   constructor(redisUrl?: string) {
-    this.initRedis(redisUrl ?? process.env.REDIS_URL);
+    this.upstash = upstashRedis;
+    if (!this.upstash) {
+      this.initRedis(redisUrl ?? process.env.REDIS_URL);
+    }
   }
 
   getMode(): "redis" | "fallback-memory" {
+    if (this.upstash) return "redis";
     return this.redis && this.redisReady ? "redis" : "fallback-memory";
   }
 
@@ -149,6 +156,23 @@ class ResilientCacheService {
   }
 
   async getJson<T>(key: string): Promise<T | null> {
+    if (this.upstash) {
+      try {
+        const val = await this.upstash.get<T>(key);
+        if (val === null || val === undefined) return null;
+        if (typeof val === "string") {
+          try {
+            return JSON.parse(val) as T;
+          } catch {
+            return val as unknown as T;
+          }
+        }
+        return val;
+      } catch {
+        // Fall through to in-memory fallback on transient Upstash error
+      }
+    }
+
     if (this.isRedisUsable() && this.redis) {
       try {
         const raw = await this.redis.get(key);
@@ -178,6 +202,15 @@ class ResilientCacheService {
     const serialized = JSON.stringify(value);
     const safeTtl = Math.max(1, Math.floor(ttlSeconds));
 
+    if (this.upstash) {
+      try {
+        await this.upstash.set(key, serialized, { ex: safeTtl });
+        return;
+      } catch {
+        // Fall through to in-memory fallback
+      }
+    }
+
     if (this.isRedisUsable() && this.redis) {
       try {
         await this.redis.set(key, serialized, "EX", safeTtl);
@@ -197,6 +230,15 @@ class ResilientCacheService {
   async del(key: string): Promise<void> {
     this.memoryCache.delete(key);
 
+    if (this.upstash) {
+      try {
+        await this.upstash.del(key);
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+
     if (this.isRedisUsable() && this.redis) {
       try {
         await this.redis.del(key);
@@ -210,6 +252,25 @@ class ResilientCacheService {
     for (const key of Array.from(this.memoryCache.keys())) {
       if (key.startsWith(prefix)) {
         this.memoryCache.delete(key);
+      }
+    }
+
+    if (this.upstash) {
+      try {
+        let cursor = "0";
+        do {
+          const [nextCursor, keys] = await this.upstash.scan(cursor, {
+            match: `${prefix}*`,
+            count: 100
+          });
+          cursor = String(nextCursor);
+          if (keys.length > 0) {
+            await this.upstash.del(...keys);
+          }
+        } while (cursor !== "0");
+        return;
+      } catch {
+        // Fall through
       }
     }
 
@@ -252,6 +313,18 @@ class ResilientCacheService {
     const token = randomUUID();
     const safeTtl = Math.max(500, Math.floor(ttlMs));
 
+    if (this.upstash) {
+      try {
+        const result = await this.upstash.set(key, token, {
+          nx: true,
+          px: safeTtl
+        });
+        return result === "OK" ? token : null;
+      } catch {
+        // Fall through to memory lock
+      }
+    }
+
     if (this.isRedisUsable() && this.redis) {
       try {
         const result = await this.redis.set(key, token, "PX", safeTtl, "NX");
@@ -287,6 +360,15 @@ class ResilientCacheService {
       this.memoryLocks.delete(key);
     }
 
+    if (this.upstash) {
+      try {
+        await this.upstash.eval(RELEASE_LOCK_LUA, [key], [token]);
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+
     if (this.isRedisUsable() && this.redis) {
       try {
         await this.redis.eval(RELEASE_LOCK_LUA, 1, key, token);
@@ -301,6 +383,23 @@ class ResilientCacheService {
     windowMs: number
   ): Promise<{ totalHits: number; resetTime: Date }> {
     const safeWindow = Math.max(1000, windowMs);
+
+    if (this.upstash) {
+      try {
+        const hits = await this.upstash.incr(key);
+        let pttl = await this.upstash.pttl(key);
+        if (hits === 1 || pttl < 0) {
+          await this.upstash.pexpire(key, safeWindow);
+          pttl = safeWindow;
+        }
+        return {
+          totalHits: hits,
+          resetTime: new Date(Date.now() + pttl)
+        };
+      } catch {
+        // Fall through
+      }
+    }
 
     if (this.isRedisUsable() && this.redis) {
       try {
@@ -335,6 +434,18 @@ class ResilientCacheService {
   }
 
   async decrementRateLimit(key: string): Promise<void> {
+    if (this.upstash) {
+      try {
+        const val = await this.upstash.decr(key);
+        if (val < 0) {
+          await this.upstash.del(key);
+        }
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+
     if (this.isRedisUsable() && this.redis) {
       try {
         const val = await this.redis.decr(key);
@@ -356,6 +467,15 @@ class ResilientCacheService {
   async resetRateLimit(key: string): Promise<void> {
     this.memoryRates.delete(key);
 
+    if (this.upstash) {
+      try {
+        await this.upstash.del(key);
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+
     if (this.isRedisUsable() && this.redis) {
       try {
         await this.redis.del(key);
@@ -366,6 +486,22 @@ class ResilientCacheService {
   }
 
   async ping(): Promise<CacheHealthStatus> {
+    if (this.upstash) {
+      const started = Date.now();
+      try {
+        const reply = await this.upstash.ping();
+        if (reply === "PONG") {
+          return {
+            status: "connected",
+            mode: "redis",
+            latencyMs: Date.now() - started
+          };
+        }
+      } catch {
+        // Fall through to degraded status
+      }
+    }
+
     if (this.isRedisUsable() && this.redis) {
       const started = Date.now();
       try {
