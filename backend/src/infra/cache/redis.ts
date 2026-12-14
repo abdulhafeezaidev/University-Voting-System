@@ -33,6 +33,7 @@ export const CACHE_KEYS = {
   candidatesByElection: (electionId: string) => `candidates:${electionId}`,
   resultsMasked: (electionId: string) => `results:${electionId}:masked`,
   resultsFull: (electionId: string) => `results:${electionId}:full`,
+  resultsLiveCount: (electionId: string) => `results:${electionId}:live-count`,
   reportsAdmin: "reports:admin"
 };
 
@@ -53,6 +54,10 @@ class ResilientCacheService {
 
   constructor(redisUrl?: string) {
     this.initRedis(redisUrl ?? process.env.REDIS_URL);
+  }
+
+  getMode(): "redis" | "fallback-memory" {
+    return this.redis && this.redisReady ? "redis" : "fallback-memory";
   }
 
   private initRedis(rawUrl?: string) {

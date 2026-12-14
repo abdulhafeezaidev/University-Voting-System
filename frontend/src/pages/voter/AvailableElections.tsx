@@ -6,6 +6,7 @@ import Alert from "../../components/ui/Alert";
 import EmptyState from "../../components/ui/EmptyState";
 import PageHeader from "../../components/ui/PageHeader";
 import Skeleton from "../../components/ui/Skeleton";
+import LiveTurnoutPill from "../../components/vms/LiveTurnoutPill";
 import StatusBadge from "../../components/vms/StatusBadge";
 import { useAsync } from "../../hooks/useAsync";
 import api from "../../services/api";
@@ -105,6 +106,11 @@ function AvailableElections() {
                   )}
                 </div>
                 <h3>{election.title}</h3>
+                {election.status === "active" && (
+                  <div>
+                    <LiveTurnoutPill electionId={election.id} />
+                  </div>
+                )}
                 {election.description && (
                   <p style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
                     {election.description}

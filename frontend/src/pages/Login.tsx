@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useDispatch } from "react-redux";
 
 import AuthLayout from "../components/layout/AuthLayout";
@@ -73,14 +73,12 @@ function Login({ role }: LoginProps) {
 
   return (
     <AuthLayout active={isAdmin ? "admin" : "student"}>
-      <div className="vg-stack" style={{ gap: 8 }}>
-        <h2 style={{ fontSize: 22 }}>{isAdmin ? "Administrator sign in" : "Voter sign in"}</h2>
-        <p>Sign in to manage university elections.</p>
-      </div>
-
       <form className="vg-card" onSubmit={handleSubmit} noValidate>
+        <h1 style={{ fontSize: 20, margin: 0, color: "var(--text-primary)" }}>
+          {isAdmin ? "Admin sign in" : "Voter sign in"}
+        </h1>
         {sessionExpired && !formError && (
-          <Alert tone="warning">Your session expired. Please sign in again.</Alert>
+          <Alert tone="warning">Session expired. Sign in again.</Alert>
         )}
         {formError && <Alert tone="error">{formError}</Alert>}
 
@@ -109,10 +107,6 @@ function Login({ role }: LoginProps) {
           {loading ? "Signing in…" : "Sign in"}
         </Button>
       </form>
-
-      <p style={{ fontSize: 13, textAlign: "center" }}>
-        Student? <Link to="/student-login">Sign in with your roll number</Link>
-      </p>
     </AuthLayout>
   );
 }

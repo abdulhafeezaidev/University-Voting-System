@@ -365,3 +365,66 @@ export const getAllAdminResults = async (): Promise<
     elections.map((election) => buildUnmaskedResult(election))
   );
 };
+
+export interface LiveElectionCount {
+  electionId: string;
+  electionTitle: string;
+  status: string;
+  resultsPublished: boolean;
+  totalParticipants: number;
+  eligibleVoters: number;
+  turnoutPercentage: number;
+  cached: boolean;
+  cacheMode: "redis" | "fallback-memory";
+  ttlSeconds: number;
+  asOf: string;
+}
+
+const LIVE_COUNT_TTL_SECONDS = 10;
+
+/**
+ * High-concurrency Redis Cache-Aside live turnout counter.
+ * First request populates Redis (10s TTL); subsequent requests from 50+ users
+ * are served directly from cache without hitting PostgreSQL.
+ * Never queries `ballots`, so candidate tallies remain strictly masked.
+ */
+export const getLiveElectionCount = async (
+  electionId: string
+): Promise<LiveElectionCount> => {
+  const cacheKey = CACHE_KEYS.resultsLiveCount(electionId);
+  const cached = await cacheService.getJson<LiveElectionCount>(cacheKey);
+  if (cached) {
+    return {
+      ...cached,
+      cached: true,
+      cacheMode: cacheService.getMode()
+    };
+  }
+
+  const electionRepository = AppDataSource.getRepository(Election);
+  const election = await electionRepository.findOne({
+    where: { id: electionId }
+  });
+
+  if (!election) {
+    throw new Error("Election not found");
+  }
+
+  const turnout = await computeElectionTurnout(election);
+  const payload: LiveElectionCount = {
+    electionId: election.id,
+    electionTitle: election.title,
+    status: election.status,
+    resultsPublished: Boolean(election.resultsPublished),
+    totalParticipants: turnout.totalVotersParticipated,
+    eligibleVoters: turnout.eligibleVoters,
+    turnoutPercentage: turnout.turnoutPercentage,
+    cached: false,
+    cacheMode: cacheService.getMode(),
+    ttlSeconds: LIVE_COUNT_TTL_SECONDS,
+    asOf: new Date().toISOString()
+  };
+
+  await cacheService.setJson(cacheKey, payload, LIVE_COUNT_TTL_SECONDS);
+  return payload;
+};

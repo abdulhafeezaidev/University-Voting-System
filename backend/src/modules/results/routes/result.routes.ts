@@ -3,7 +3,8 @@ import {
   getRoleAwareResults,
   getResults,
   getStudentResults,
-  getAllResults
+  getAllResults,
+  getLiveCount
 } from "../controllers/result.controller";
 import { authenticate } from "../../../middlewares/auth.middleware";
 import { authorizeRoles } from "../../../middlewares/role.middleware";
@@ -27,6 +28,14 @@ router.get(
   authenticate,
   authorizeRoles("voter", "admin"),
   getStudentResults
+);
+
+// High-concurrency Redis-cached live turnout counter (must be registered before /:electionId)
+router.get(
+  "/:electionId/live-count",
+  authenticate,
+  authorizeRoles("admin", "voter"),
+  getLiveCount
 );
 
 // Canonical role-aware results endpoint (masked for voters until published, full audit preview for admins).

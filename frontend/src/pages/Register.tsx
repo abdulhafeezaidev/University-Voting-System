@@ -242,12 +242,8 @@ function Register() {
 
   return (
     <AuthLayout active="none">
-      <div className="vg-stack" style={{ gap: 8 }}>
-        <h2 style={{ fontSize: 22 }}>Student registration</h2>
-        <p>Enter your student details to receive a unique system-generated access code.</p>
-      </div>
-
       <form className="vg-card" onSubmit={handleSubmit} noValidate>
+        <h1 style={{ fontSize: 20, margin: 0, color: "var(--text-primary)" }}>Student registration</h1>
         {formError && <Alert tone="error">{formError}</Alert>}
 
         <FormField label="Full name" error={errors.fullName} required>

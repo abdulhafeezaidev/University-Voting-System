@@ -351,28 +351,134 @@
 /* ---------- Toast ---------- */
 .vg-toasts { position: fixed; top: 76px; right: 16px; z-index: 120; display: flex; flex-direction: column; gap: var(--space-2); width: min(380px, calc(100vw - 32px)); }
 
-/* ---------- Auth screens ---------- */
-.vg-auth { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); background: var(--bg-surface); }
-.vg-auth-aside { background: var(--brand); color: var(--vg-white); padding: var(--space-7); display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-6); }
-.vg-auth-aside h1 { color: var(--vg-white); font-size: 32px; max-width: 18ch; }
-.vg-auth-aside p { color: var(--vg-blue-50); max-width: 44ch; font-size: 16px; }
-.vg-auth-brand { display: flex; align-items: center; gap: var(--space-3); font-size: 20px; font-weight: 700; }
-.vg-auth-points { display: flex; flex-direction: column; gap: var(--space-3); font-size: 14px; color: var(--vg-blue-50); }
-.vg-auth-points li { display: flex; gap: var(--space-3); align-items: flex-start; }
-.vg-auth-points svg { flex: none; margin-top: 2px; }
-.vg-auth-main { display: flex; flex-direction: column; justify-content: center; align-items: center; padding: var(--space-6) var(--space-4); background: var(--bg-canvas); }
-.vg-auth-card { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: var(--space-5); }
-.vg-auth-card .vg-card { padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); }
-.vg-auth-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--border-default); border-radius: var(--radius-md); }
-.vg-auth-switch a { height: 36px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); font-weight: 500; color: var(--text-body); }
-.vg-auth-switch a:hover { text-decoration: none; }
-.vg-auth-switch a[aria-current="page"] { background: var(--bg-surface); color: var(--brand); font-weight: 600; box-shadow: var(--shadow-card); }
-.vg-auth-foot { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); font-size: 12px; color: var(--text-muted); text-align: center; }
-@media (max-width: 899px) {
-  .vg-auth { grid-template-columns: 1fr; }
-  .vg-auth-aside { padding: var(--space-5); gap: var(--space-4); }
-  .vg-auth-aside h1 { font-size: 26px; }
-  .vg-auth-points { display: none; }
+/* ---------- Animations & Micro-interactions ---------- */
+@keyframes vg-fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes vg-live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(1.35); }
+}
+
+.vg-animate-in {
+  animation: vg-fade-up 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vg-btn {
+  transition: background-color 140ms ease, border-color 140ms ease, transform 90ms ease, box-shadow 140ms ease;
+}
+.vg-btn:active:not(:disabled) { transform: scale(0.985); }
+
+.vg-card {
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+/* ---------- Live Turnout Pill ---------- */
+.vg-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--success-bg);
+  color: var(--success-text);
+  border: 1px solid rgba(5, 150, 105, 0.25);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.vg-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: vg-live-pulse 1.8s ease-in-out infinite;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vg-animate-in, .vg-live-dot { animation: none; }
+  .vg-btn, .vg-card { transition: none; }
+}
+
+/* ---------- Auth screens (Minimalistic, Serious, Mobile-First) ---------- */
+.vg-auth {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+}
+.vg-auth-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: var(--space-5) var(--space-4);
+}
+.vg-auth-card {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.vg-auth-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-bottom: 4px;
+}
+.vg-auth-wordmark {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--brand);
+}
+.vg-auth-card .vg-card {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border: 1px solid var(--border-default);
+  border-top: 3px solid var(--brand);
+  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+}
+.vg-auth-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  background: rgba(15, 23, 42, 0.06);
+  border-radius: var(--radius-md);
+}
+.vg-auth-switch a {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-body);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.vg-auth-switch a:hover { text-decoration: none; color: var(--text-primary); }
+.vg-auth-switch a[aria-current="page"] {
+  background: var(--bg-surface);
+  color: var(--brand);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+.vg-auth-foot {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 /* ---------- Election cards ---------- */

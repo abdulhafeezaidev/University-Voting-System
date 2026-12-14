@@ -57,14 +57,10 @@ function StudentLogin() {
 
   return (
     <AuthLayout active="student">
-      <div className="vg-stack" style={{ gap: 8 }}>
-        <h2 style={{ fontSize: 22 }}>Student sign in</h2>
-        <p>Use the roll number and access code issued by the election office.</p>
-      </div>
-
       <form className="vg-card" onSubmit={handleSubmit} noValidate>
+        <h1 style={{ fontSize: 20, margin: 0, color: "var(--text-primary)" }}>Student sign in</h1>
         {sessionExpired && !formError && (
-          <Alert tone="warning">Your session expired. Please sign in again.</Alert>
+          <Alert tone="warning">Session expired. Sign in again.</Alert>
         )}
         {formError && <Alert tone="error">{formError}</Alert>}
 
@@ -94,20 +90,11 @@ function StudentLogin() {
         </Button>
       </form>
 
-      <section
-        className="vg-card vg-stack"
-        style={{ gap: 10, padding: 16, textAlign: "center", background: "var(--surface-tint)" }}
-        aria-label="New student registration"
-      >
-        <p style={{ fontSize: 13, margin: 0, color: "var(--text-secondary)" }}>
-          First time voting? Create your student profile and get your unique access code.
-        </p>
         <Link to="/register" className="vg-btn vg-btn--secondary vg-btn--lg vg-btn--block">
           <UserPlus size={18} strokeWidth={1.75} aria-hidden="true" />
           Register with your Roll Number
         </Link>
-      </section>
-    </AuthLayout>
+      </AuthLayout>
   );
 }
 

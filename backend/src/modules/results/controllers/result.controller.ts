@@ -1,7 +1,8 @@
 import { Request, Response } from "express";
 import {
   getElectionResultsForRole,
-  getAllAdminResults
+  getAllAdminResults,
+  getLiveElectionCount
 } from "../services/result.service";
 
 export const getRoleAwareResults = async (req: Request, res: Response) => {
@@ -101,6 +102,30 @@ export const getAllResults = async (_req: Request, res: Response) => {
     return res.status(500).json({
       success: false,
       message: "Unable to retrieve election results"
+    });
+  }
+};
+
+export const getLiveCount = async (req: Request, res: Response) => {
+  try {
+    const electionId = String(req.params.electionId);
+    const live = await getLiveElectionCount(electionId);
+
+    res.setHeader("Cache-Control", "private, max-age=5");
+    return res.status(200).json({
+      success: true,
+      message: "Live turnout count retrieved",
+      data: live
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Unable to retrieve live count";
+
+    return res.status(message === "Election not found" ? 404 : 400).json({
+      success: false,
+      message
     });
   }
 };

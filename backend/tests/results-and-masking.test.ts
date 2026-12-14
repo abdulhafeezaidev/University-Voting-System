@@ -229,4 +229,65 @@ describe("Per-Position Tallying & Result Masking", () => {
     expect(publishedVoterRes.body.data.positions[0].winners[0].candidateName).toBe("Ahmed Raza");
     expect(publishedVoterRes.body.data.positions[3].resultStatus).toBe("tie");
   });
+
+  it("serves live turnout count via cache-aside without hitting ballots or hammering PostgreSQL on repeat reads", async () => {
+    const liveElectionId = "elec-live-count-1";
+    const mockElection = {
+      id: liveElectionId,
+      title: "Live Turnout Election",
+      description: "Active campus vote",
+      status: "active",
+      resultsPublished: false,
+      resultsPublishedAt: null,
+      targetClass: null,
+      targetSection: null,
+      startDate: new Date("2026-12-01T00:00:00Z"),
+      endDate: new Date("2026-12-30T00:00:00Z")
+    };
+
+    const findElectionSpy = vi.fn().mockResolvedValue(mockElection);
+    const ballotSpy = vi.fn();
+
+    vi.spyOn(AppDataSource, "getRepository").mockImplementation((entity: unknown) => {
+      if (entity === Election) return { findOne: findElectionSpy } as never;
+      if (entity === Ballot) return { createQueryBuilder: ballotSpy } as never;
+      if (entity === VoteParticipation) return { count: vi.fn().mockResolvedValue(14) } as never;
+      if (entity === User) {
+        return {
+          createQueryBuilder: vi.fn().mockReturnValue({
+            where: vi.fn().mockReturnThis(),
+            andWhere: vi.fn().mockReturnThis(),
+            getCount: vi.fn().mockResolvedValue(50)
+          })
+        } as never;
+      }
+      throw new Error("Unexpected repository request");
+    });
+
+    const voterToken = makeToken("voter-live-1", "voter");
+
+    const first = await request(app)
+      .get(`/api/results/${liveElectionId}/live-count`)
+      .set("Authorization", `Bearer ${voterToken}`);
+
+    expect(first.status).toBe(200);
+    expect(first.body.data.cached).toBe(false);
+    expect(first.body.data.totalParticipants).toBe(14);
+    expect(first.body.data.eligibleVoters).toBe(50);
+    expect(first.body.data.turnoutPercentage).toBe(28);
+    expect(first.body.data.ttlSeconds).toBe(10);
+    expect(findElectionSpy).toHaveBeenCalledTimes(1);
+    expect(ballotSpy).not.toHaveBeenCalled();
+
+    // Second request within TTL is served directly from cache (ZERO extra DB queries)
+    const second = await request(app)
+      .get(`/api/results/${liveElectionId}/live-count`)
+      .set("Authorization", `Bearer ${voterToken}`);
+
+    expect(second.status).toBe(200);
+    expect(second.body.data.cached).toBe(true);
+    expect(second.body.data.totalParticipants).toBe(14);
+    expect(findElectionSpy).toHaveBeenCalledTimes(1);
+    expect(ballotSpy).not.toHaveBeenCalled();
+  });
 });
