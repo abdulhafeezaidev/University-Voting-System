@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import Redis from "ioredis";
 import type { Redis as UpstashRedis } from "@upstash/redis";
-import { upstashRedis } from "../../lib/redis";
+import { createUpstashRedisClient, upstashRedis } from "../../lib/redis";
 
 interface MemoryEntry {
   value: string;
@@ -43,6 +43,7 @@ export interface CacheHealthStatus {
   status: "connected" | "degraded";
   mode: "redis" | "fallback-memory";
   latencyMs?: number;
+  reason?: string;
 }
 
 class ResilientCacheService {
@@ -486,19 +487,32 @@ class ResilientCacheService {
   }
 
   async ping(): Promise<CacheHealthStatus> {
+    if (!this.upstash) {
+      this.upstash = createUpstashRedisClient();
+    }
+
     if (this.upstash) {
       const started = Date.now();
       try {
         const reply = await this.upstash.ping();
-        if (reply === "PONG") {
+        if (String(reply).toUpperCase() === "PONG") {
           return {
             status: "connected",
             mode: "redis",
             latencyMs: Date.now() - started
           };
         }
-      } catch {
-        // Fall through to degraded status
+        return {
+          status: "degraded",
+          mode: "fallback-memory",
+          reason: `unexpected_ping_reply:${String(reply)}`
+        };
+      } catch (err) {
+        return {
+          status: "degraded",
+          mode: "fallback-memory",
+          reason: err instanceof Error ? err.message : "upstash_ping_failed"
+        };
       }
     }
 
@@ -518,9 +532,18 @@ class ResilientCacheService {
       }
     }
 
+    const hasUrl = Boolean(process.env.UPSTASH_REDIS_REST_URL?.trim());
+    const hasToken = Boolean(process.env.UPSTASH_REDIS_REST_TOKEN?.trim());
+    const reason = !hasUrl && !hasToken
+      ? "upstash_env_not_set"
+      : !hasUrl
+        ? "missing_upstash_url"
+        : "missing_upstash_token";
+
     return {
       status: "degraded",
-      mode: "fallback-memory"
+      mode: "fallback-memory",
+      reason
     };
   }
 
