@@ -15,9 +15,16 @@ function AuthLayout({ active, children }: AuthLayoutProps) {
     <div className="vg-auth">
       <main className="vg-auth-main" id="main">
         <div className="vg-auth-card vg-animate-in">
-          <header className="vg-auth-header">
-            <LogoMark size={38} />
-            <span className="vg-auth-wordmark">VoteGuard</span>
+          <header className="vg-auth-header" style={{ flexDirection: "column", gap: 6 }}>
+            <LogoMark size={64} />
+            <div style={{ textAlign: "center" }}>
+              <span className="vg-auth-wordmark" style={{ display: "block", lineHeight: 1.15 }}>
+                ECN
+              </span>
+              <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>
+                Election Commission NUML
+              </span>
+            </div>
           </header>
 
           {active !== "none" && (

@@ -208,8 +208,13 @@ function AppShell() {
         <aside className="vg-sidebar" data-open={drawerOpen} aria-label="Primary">
           <div className="vg-sidebar-brand">
             <Link to="/dashboard">
-              <LogoMark />
-              VoteGuard
+              <LogoMark size={34} />
+              <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.1 }}>
+                <span>ECN</span>
+                <span style={{ fontSize: 10, fontWeight: 500, color: "var(--text-muted)" }}>
+                  Election Commission NUML
+                </span>
+              </span>
             </Link>
             <span className="vg-spacer" />
             {drawerOpen && (

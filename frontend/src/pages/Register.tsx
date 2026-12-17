@@ -112,9 +112,9 @@ function Register() {
   const handleDownloadCredentials = () => {
     if (!result) return;
     downloadTextFile(
-      `voteguard-access-${result.student.rollNumber}.txt`,
+      `ecn-numl-access-${result.student.rollNumber}.txt`,
       [
-        "VoteGuard — Student Voting Credentials",
+        "ECN — Election Commission NUML · Student Voting Credentials",
         `Name       : ${result.student.fullName}`,
         `Roll Number: ${result.student.rollNumber}`,
         `Department : ${result.student.className}`,

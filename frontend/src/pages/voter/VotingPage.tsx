@@ -145,9 +145,9 @@ function VotingPage() {
   const downloadReceipt = () => {
     if (!receipt) return;
     downloadTextFile(
-      `voteguard-receipt-${receipt.auditReceiptShort}.txt`,
+      `ecn-numl-receipt-${receipt.auditReceiptShort}.txt`,
       [
-        "VoteGuard — Audit Trail Token Receipt",
+        "ECN — Election Commission NUML · Audit Trail Token Receipt",
         `Election: ${election?.title ?? receipt.electionId}`,
         `Audit Trail Token: ${receipt.auditReceiptToken}`,
         `Short code: ${receipt.auditReceiptShort}`,

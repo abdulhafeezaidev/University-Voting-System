@@ -139,7 +139,7 @@ const voteLimiter = rateLimit({
 app.get("/", (_req, res) => {
   res.json({
     success: true,
-    message: "Welcome to VoteGuard — University Online Voting System API"
+    message: "Welcome to ECN — Election Commission NUML API"
   });
 });
 

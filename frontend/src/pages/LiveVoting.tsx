@@ -30,10 +30,10 @@ function LiveVoting() {
         <Link
           to="/student-login"
           className="vg-row"
-          style={{ gap: 10, fontWeight: 700, fontSize: 18, color: "var(--brand)", textDecoration: "none" }}
+          style={{ gap: 10, fontWeight: 700, fontSize: 16, color: "var(--brand)", textDecoration: "none" }}
         >
-          <LogoMark size={30} />
-          VoteGuard
+          <LogoMark size={36} />
+          <span>ECN · Election Commission NUML</span>
         </Link>
 
         <div className="vg-row" style={{ gap: 10 }}>
